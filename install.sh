@@ -116,18 +116,27 @@ helm_up() {   # helm_up <release> <chart> [helm args...]
 
 deploy_ready() { [[ "$(oc -n "$NAMESPACE" get deploy "$1" -o jsonpath='{.status.availableReplicas}' 2>/dev/null)" == 1 ]]; }
 
-hub_apps_args() {   # --set apps.<x>=true for every selected app that is Ready
-  local args=() a
+# --set apps.<x>=true for every selected app that is Ready, or that the Hub already has switched on. An app
+# goes on only once it is Ready (its first install), but one that is on stays on while it is down: otherwise
+# any Hub upgrade - another app's add, a re-run - would drop its routes until someone re-ran the install.
+hub_apps_args() {
+  local args=() a on=""
+  [[ "$DRY_RUN" == true ]] || on=$(hub_switches_now || true)
   for a in "${SELECTED_APPS[@]}"; do
     in_list "$a" "${APPS_IN_HUB[@]}" || continue
     # an app not upgraded since the ol- prefix still runs under its old Deployment name
     if [[ "$DRY_RUN" == true ]] || deploy_ready "$a" || deploy_ready "$(app_obj "$a")"; then args+=(--set "apps.$a=true")
+    elif grep -qx -- "$a" <<<"$on"; then
+      warn "$a is not Ready - left switched on in the Hub, as it was"; args+=(--set "apps.$a=true")
     else warn "$a is not Ready - left switched off in the Hub (re-run when it is)"; fi
   done
   (( ${#args[@]} == 0 )) || printf '%s\n' "${args[@]}"
 }
 
-hub_switch() {   # Hub upgrade with every selected + Ready app switched on (no migration)
+# The Hub's switches as they are now: the apps switched on, sorted (none before the Hub is installed)
+hub_switches_now() { helm -n "$NAMESPACE" get values hub -o json 2>/dev/null | jq -r '(.apps // {}) | to_entries[] | select(.value==true) | .key' | sort; }
+
+hub_switch() {   # Hub upgrade with the apps hub_apps_args switches on (no migration)
   local hub_args=()
   mapfile -t hub_args < <(hub_apps_args)
   helm_up hub "$ROOT/charts/ol-hub" --set-string "image=$IMAGE_HUB" --set-string "imagePullPolicy=$IMAGE_PULL_POLICY" \

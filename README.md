@@ -271,8 +271,9 @@ To add an app, add one values file, one line in `images.conf` and its catalog en
    include the app routes.
 6. **Apps:** one Helm release per app from the universal chart `charts/ol-app` + `apps/<app>.yaml`. They start
    after the tenant exists, so the apps that migrate a schema per ACTIVE tenant at start do it right away.
-7. **Hub again**, with each app switched on (`<APP>_URL` + `<APP>_HOST/PORT`). An app is switched on only once
-   it is Ready, because a Hub switch without a live route can stop the whole shell from loading.
+7. **Hub again**, with each app switched on (`<APP>_URL` + `<APP>_HOST/PORT`). An app is switched on the first
+   time only once it is Ready. After that it stays on while it is down: a later Hub upgrade (another app's
+   `add`, a re-run) keeps it. The shell still loads with one app down; only that app fails to open.
 8. **Master licence** activated through the Hub (`MASTER_LICENSE_FILE`, below).
 
 ## Keycloak: realm `ol-hub` and the `hub-spa` redirect URIs
@@ -359,7 +360,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | Hub / OL-Integration show a licence pop-up; Hub log `Could not resolve the tenant role for user=…` (503) | The signed-in user has no admin role in the tenant: sign in as `ol-hub` (the built-in admin), keep `TENANT_ID` at the default, `./install.sh sync-keycloak` |
 | `licence … is already stored for tenant …` | That licence was used for another tenant. Set `TENANT_ID` to the id shown to re-run for that tenant. A new tenant needs its own licence |
 | Login redirect error "Invalid parameter: redirect_uri" | The page's origin is not in `hub-spa`: add it to `EXTRA_REDIRECT_URIS`, `./install.sh sync-keycloak` |
-| `/remotes/<app>/` 404 | App not switched on in the Hub (it was not Ready): re-run once it is |
+| `/remotes/<app>/` 404 | App not switched on in the Hub (it was not Ready at its first install): re-run once it is |
 | `/remotes/<app>/` 502 | The app's pod is down: `oc -n <ns> logs deploy/<app>` |
 | A release times out | `oc -n <ns> get events --sort-by=.lastTimestamp`; then re-run (idempotent). `HELM_TIMEOUT=30m ./install.sh` for slow nodes |
 
