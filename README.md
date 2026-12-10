@@ -88,7 +88,7 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | ol-code | `ol-code:3.0.55-onprem` | – | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 280 Mi | yes |
 | ol-terminal | `ol-terminal:2.0.34-onprem` | – | 100m | 512 Mi / 2 Gi | 5 Gi PVC | 370 Mi | yes |
 | ol-coreiq | `coreiq:1.7.11-onprem.71e493e` | – | 100m | 512 Mi / 1.5 Gi | – | 600 Mi | – |
-| ol-atomiq | `atomiq:1.5.5-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
+| ol-atomiq | `atomiq:4.0.1-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
 
 Every app stores its data in the shared PostgreSQL database, and a PVC holds only local files (keys, uploads,
 workspaces). The installer adds dependencies automatically. During install and upgrade a short-lived Job runs
@@ -379,7 +379,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
   ol-hub repository takes its version from that repository's `ops/onprem/versions.env`; see `VERSION` in the zip.
 - The Hub image must include the gateway route of every app you install (`ol-hub:4.0.0-onprem` from 2026-10-21 has all of them; an earlier build lacked AtomIQ and CoreIQ). `./install.sh status` lists every `/remotes/...` with its HTTP code.
 - AtomIQ `1.5.3-onprem`'s app switcher shows six apps until the image is rebuilt with the enterprise-edition fix
-  (atomiq #69). The default is now `1.5.5-onprem`.
+  (atomiq #69). The default is now `4.0.1-onprem`.
 
 ## Layout
 

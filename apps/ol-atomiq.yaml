@@ -1,4 +1,5 @@
-# AtomIQ 1.5.3 (ATOMIQ-RUNBOOK.md). Hub remote /remotes/ol-atomiq (Hub image 17fe9420... or later). Own schema atomiq.
+# AtomIQ 4.0.x (ops/onprem/README.md of atomiq). Hub remote /remotes/ol-atomiq, direct page /atomiq/ (MCP needs Hub
+# 4.0.0+). Own schema atomiq in the Hub DB.
 # The image defaults OL_DB_TYPE=h2 (ol-db sets postgres). SETTINGS_ENCRYPTION_KEY must be 64 hex chars.
 name: ol-atomiq
 serviceName: atomiq              # Service name from before the ol- prefix (gateway upstream)
