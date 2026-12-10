@@ -4,13 +4,13 @@
 
 gen_hex()    { openssl rand -hex "$1" | tr -d '\n'; }                                  # 2*N hex chars
 gen_alnum()  { openssl rand -base64 96 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
-gen_b64()    { openssl rand -base64 "$1" | tr -d '\n'; }
+gen_b64url() { openssl rand -base64 "$1" | tr '+/' '-_' | tr -d '\n'; }            # base64url, padded
 # Hub API-key signing key, in the format the Hub reads: "{base64}" + base64(PKCS#8 PEM, RSA 2048)
 gen_pk_sign() { printf '{base64}%s' "$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null | base64 | tr -d '\n')"; }
 
 # ensure_secret NAME KEY=generator-or-literal ...
-#   KEY=@hex:32 | @alnum:24 | @b64:32 | @pksign  -> generated
-#   KEY=value                                    -> literal (used only when the key is missing)
+#   KEY=@hex:32 | @alnum:24 | @b64url:32 | @pksign  -> generated
+#   KEY=value                                       -> literal (used only when the key is missing)
 ensure_secret() {
   local name=$1; shift
   local tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
@@ -25,7 +25,7 @@ ensure_secret() {
     case "$val" in
       @hex:*)   gen_hex "${val#@hex:}"     > "$tmp/v" ;;
       @alnum:*) gen_alnum "${val#@alnum:}" > "$tmp/v" ;;
-      @b64:*)   gen_b64 "${val#@b64:}"     > "$tmp/v" ;;
+      @b64url:*) gen_b64url "${val#@b64url:}" > "$tmp/v" ;;
       @pksign)  gen_pk_sign                > "$tmp/v" ;;
       *)        printf '%s' "$val"         > "$tmp/v" ;;
     esac
@@ -49,6 +49,25 @@ ensure_secret() {
 }
 
 secret_value() { oc -n "$NAMESPACE" get secret "$1" -o jsonpath="{.data.$2}" 2>/dev/null | base64 -d; }
+
+# DataIQ decodes its key as base64url (ol-common AesEncryption). Earlier installs stored plain base64, and a
+# key holding '+' or '/' failed every encrypt and decrypt ("Password encryption failed").
+# Rewriting those two characters keeps the same 32 key bytes, so nothing already stored is lost.
+repair_dataiq_key() {
+  local tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
+  secret_value dataiq-secrets db-encryption-secret > "$tmp/v"
+  if grep -q '[+/]' "$tmp/v"; then
+    tr '+/' '-_' < "$tmp/v" > "$tmp/u"
+    jq -n --rawfile v "$tmp/u" '{data:{"db-encryption-secret":($v|@base64)}}' > "$tmp/p.json"
+    oc -n "$NAMESPACE" patch secret dataiq-secrets --type=merge --patch-file "$tmp/p.json" >/dev/null
+    ok "secret/dataiq-secrets: db-encryption-secret rewritten as base64url (same key)"
+    local d   # an app not upgraded since the ol- prefix still runs under its old Deployment name
+    for d in ol-dataiq "$(app_obj ol-dataiq)"; do
+      oc -n "$NAMESPACE" rollout restart "deploy/$d" >/dev/null 2>&1 && { info "restarted deploy/$d"; break; }
+    done
+  fi
+  rm -rf "$tmp"
+}
 
 # Every secret the selected install needs
 ensure_all_secrets() {
@@ -74,7 +93,7 @@ ensure_all_secrets() {
       ol-terminal)  ensure_secret ol-terminal-secrets OL_ADMIN=admin OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-coreiq)    ensure_secret coreiq-secrets CREDENTIAL_ENCRYPTION_KEY=@hex:32 ADMIN_PASSKEY=@alnum:32 OL_ADMIN=admin OL_PASSWORD=@alnum:24 ;;
       ol-atomiq)    ensure_secret atomiq-secrets ADMIN_PASSKEY=@alnum:32 SETTINGS_ENCRYPTION_KEY=@hex:32 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
-      ol-dataiq)    ensure_secret dataiq-secrets db-encryption-secret=@b64:32 ;;
+      ol-dataiq)    ensure_secret dataiq-secrets db-encryption-secret=@b64url:32; repair_dataiq_key ;;
       ol-dataiq-batch) ensure_secret dataiq-batch-secrets api-key=@hex:24 ;;
       # Shared by both sides, so it exists whichever of the two is deployed first
       ol-spec|ol-agent-runtime) ensure_secret ol-agent-runtime-secrets AGENT_RUNTIME_TOKEN=@hex:32 ;;
