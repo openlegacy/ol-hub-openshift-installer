@@ -50,6 +50,24 @@ done
 GEN="$ROOT/generated"; GLOBAL="$GEN/global-values.yaml"
 HELM_TIMEOUT=${HELM_TIMEOUT:-15m}
 
+# require_api <api-group> <resource> <message when missing>: the resource is served, through API discovery.
+# Retried, and its error shown: discovery fails as a whole for a moment when any aggregated API (metrics-server,
+# KEDA, ...) is restarting, and read with its error hidden that was indistinguishable from the resource missing.
+require_api() {
+  local group=$1 res=$2 missing=$3 i out=""
+  for i in 1 2 3 4 5; do
+    # a partial discovery failure still lists the groups that answered, so the resource can be there with an error
+    out=$(oc api-resources --api-group="$group" -o name 2>&1) || true
+    grep -q "^$res\." <<<"$out" && return 0
+    (( i < 5 )) && sleep 3
+  done
+  out=$(grep -v "\.$group\$" <<<"$out" | tail -n 3 | tr '\n' ' ')
+  if [[ -n "${out// /}" ]]; then
+    die "Cannot tell whether the cluster serves $res.$group: API discovery failed 5 times: $out"
+  fi
+  die "$missing"
+}
+
 preflight() {
   section "Prerequisites"
   local c; for c in oc helm jq openssl base64 curl; do need "$c"; done
@@ -58,7 +76,7 @@ preflight() {
     warn "dry run without a cluster login: set APPS_DOMAIN in the config"; return 0
   fi
   oc whoami >/dev/null 2>&1 || die "Not logged in: oc login <cluster>"
-  oc api-resources --api-group=route.openshift.io -o name 2>/dev/null | grep -q routes || die "Not an OpenShift cluster (no route.openshift.io)"
+  require_api route.openshift.io routes "Not an OpenShift cluster (no route.openshift.io)"
   info "Cluster: $(oc whoami --show-server)  user: $(oc whoami)  context: $(oc config current-context)"
   confirm "Use this cluster?" || die "Aborted"
 }
