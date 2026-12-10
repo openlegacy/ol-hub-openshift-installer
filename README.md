@@ -221,7 +221,7 @@ Common options: `-c <file>` config file (default `install.conf`), `-y` no questi
 | `EXTRA_REDIRECT_URIS` | none |
 | `DB_HOST` … `DB_PASSWORD` | bundled PostgreSQL; set `DB_HOST` + `DB_PASSWORD` for an external one |
 | `IMAGE_PULL_SECRET` | none |
-| `OL_INTEGRATION_RBAC` | `legacy`: who owns RBAC with OL-Integration attached. `legacy` = OL-Integration (public images up to 4.0.2); `hub` = the Hub, which OL-Integration hands its rows to once - set it when the Hub and OL-Integration are both from after HUB-38 (develop, 4.0.4+). A post-HUB-38 Hub does not start attached at `legacy` |
+| `OL_INTEGRATION_RBAC` | `legacy`: who owns RBAC with OL-Integration attached. `legacy` = OL-Integration (public images up to 4.0.2); `hub` = the Hub, which OL-Integration hands its rows to once - set it when the Hub and OL-Integration are both from after HUB-38 (develop, 4.0.4+). A post-HUB-38 Hub does not start attached at `legacy`. It also picks where CoreIQ reads a user's tenant roles: `hub` = the Hub's auth-service, `legacy` = `/backend` |
 | `IMAGE_*` | `images.conf` |
 
 **Images:** `images.conf` has one line per component (current tags on public.ecr.aws). Override any of them
