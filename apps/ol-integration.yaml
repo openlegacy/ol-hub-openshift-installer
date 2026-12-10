@@ -43,8 +43,10 @@ env:
   OL_NOTIFICATIONS_INTERNAL_PORT: "9097"
   OL_BACKEND_INTERNAL_PORT: "9095"
   OL_INTERNAL_SERVICE_SECRET_ENFORCED: "true"
-  OL_RBAC_READ_SOURCE: legacy
-  OL_RBAC_WRITE_SOURCE: legacy
+  # The Hub's posture (OL_INTEGRATION_RBAC, charts/ol-hub values): legacy = this container owns RBAC; hub = the
+  # Hub does, and this container hands its data_<tenant> rows over once on its internal port (HUB-38)
+  OL_RBAC_READ_SOURCE: "{{ .Values.global.integrationRbac }}"
+  OL_RBAC_WRITE_SOURCE: "{{ .Values.global.integrationRbac }}"
   OL_TOKEN_REVOCATION_ENABLED: "false"
   OL_PREMIUM_CLASSIFICATION_MODE: ENFORCE
   OL_SCREEN_PORT: "1512"

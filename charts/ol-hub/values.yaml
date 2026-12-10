@@ -18,10 +18,13 @@ env:
   OL_HUB_REGION: onprem
   OL_HUB_URL: "https://{{ .Values.global.hubHost }}"
   OL_TOKEN_REVOCATION_ENABLED: "false"
-  # RBAC: "hub" (auth.tenant_user_role) without OL-Integration; integrations.ol-integration switches both to
-  # "legacy" (OL-Integration's data_<tenant> is then the authority). legacy without OL-Integration sends every
-  # role lookup back to the Hub itself -> 503 "Could not resolve the tenant role". The two move together
-  # (RbacSwitches refuses write=hub with read!=hub); detaching OL-Integration later is not supported.
+  # RBAC: "hub" (auth.tenant_*) without OL-Integration. With it, integrations.ol-integration sets both to
+  # global.integrationRbac (OL_INTEGRATION_RBAC): "legacy" = OL-Integration's data_<tenant> is the authority
+  # (public images up to 4.0.2); "hub" = the Hub stays the authority and OL-Integration hands its rows over
+  # once (HUB-38; a Hub from after it refuses to start attached in any other posture). legacy without
+  # OL-Integration sends every role lookup back to the Hub itself -> 503 "Could not resolve the tenant role".
+  # The two move together (RbacSwitches refuses write=hub with read!=hub); detaching OL-Integration later is
+  # not supported.
   OL_RBAC_READ_SOURCE: hub
   OL_RBAC_WRITE_SOURCE: hub
   OL_INTERNAL_SERVICE_SECRET_ENFORCED: "true"
@@ -61,8 +64,12 @@ apps:
 integrations:
   ol-integration:
     BACKEND_SERVICE_URL: http://ol-integration/backend
-    OL_RBAC_READ_SOURCE: legacy
-    OL_RBAC_WRITE_SOURCE: legacy
+    OL_RBAC_READ_SOURCE: "{{ .Values.global.integrationRbac }}"
+    OL_RBAC_WRITE_SOURCE: "{{ .Values.global.integrationRbac }}"
+    # OL-Integration's data_<tenant> schemas exist (deployment shape; Hubs before HUB-38 ignore it). At "hub"
+    # they keep the product's copy of the groups, so a group deleted in the Hub is published back to them.
+    OL_RBAC_LEGACY_STORE: present
+    OL_GROUP_EVENTS_ENABLED: '{{ eq .Values.global.integrationRbac "hub" }}'
     OL_RBAC_PARITY_ENABLED: "true"
     OL_BACKEND_INTERNAL_URL: http://ol-integration
     OL_BACKEND_INTERNAL_PORT: "9095"

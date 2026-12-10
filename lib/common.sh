@@ -145,6 +145,9 @@ load_config() {
   : "${STORAGE_CLASS:=}" "${EXTRA_REDIRECT_URIS:=}" "${IMAGE_PULL_SECRET:=}"
   : "${DB_HOST:=}" "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}" "${DB_PASSWORD:=}"
   : "${IMAGE_PULL_POLICY:=Always}"
+  # Who owns RBAC once OL-Integration is attached (README): legacy = its data_<tenant> (public images up to
+  # 4.0.2), hub = the Hub's auth.tenant_* (both images from after HUB-38: ol-hub #287, ol-integration #6218)
+  : "${OL_INTEGRATION_RBAC:=legacy}"
   : "${MASTER_LICENSE_FILE:=}" "${TENANT_ORGANIZATION:=OpenLegacy}" "${TENANT_CONTACT:=}" "${TENANT_ID:=}" "${HUB_ADMIN_EMAIL=admin@openlegacy.com}"
   CONF_TENANT_ID=$TENANT_ID   # read_tenant() overwrites TENANT_ID with what it finds in the database
   if [[ -n "$MASTER_LICENSE_FILE" ]]; then
@@ -152,6 +155,7 @@ load_config() {
     [[ -f "$MASTER_LICENSE_FILE" ]] || die "MASTER_LICENSE_FILE '$MASTER_LICENSE_FILE' not found"
   fi
   [[ "$TENANT_ORGANIZATION$TENANT_CONTACT" != *'$'* ]] || die "TENANT_ORGANIZATION / TENANT_CONTACT must not contain '\$'"
+  [[ "$OL_INTEGRATION_RBAC" == legacy || "$OL_INTEGRATION_RBAC" == hub ]] || die "OL_INTEGRATION_RBAC must be legacy or hub"
   # add/remove pass their own app list; it wins over APPS from install.conf
   [[ -n "${APPS_OVERRIDE+x}" ]] && APPS=$APPS_OVERRIDE
 
