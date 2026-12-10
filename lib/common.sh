@@ -37,7 +37,8 @@ kube() { oc "$@"; }
 
 # ---- app catalog ---------------------------------------------------------------------------------
 # App names (what APPS, add and remove take; also the Helm release names) all carry the ol- prefix.
-# Install order matters: ol-integration before the apps that call /backend, ol-dataiq-batch before ol-dataiq.
+# Install order matters: ol-integration before the apps that call /backend, ol-dataiq-batch before ol-dataiq,
+# ol-agent-runtime (in-cluster only, no Hub switch) before ol-spec, which posts its AI turns to it.
 # The Hub and OL-Integration ship a built-in default tenant and its admin: their migrations seed
 # auth.tenant_user_role and data_<tenant>.user_role with (tenant 4a6bfc5d..., Keycloak user 9a780e8b..., admin).
 # Only the operational.tenant row + master licence are left to create (create_tenant), and the realm user
@@ -46,7 +47,7 @@ DEFAULT_TENANT_ID=4a6bfc5d-3bae-45a3-99b9-d1e255875adb
 HUB_ADMIN_ID=9a780e8b-ba98-4f0c-8424-4e4cc27b1f67
 HUB_ADMIN_USER=ol-hub
 
-APP_ORDER=(ol-integration ol-dataiq-batch ol-termiq ol-dataiq ol-appiq ol-next ol-spec ol-code ol-terminal ol-coreiq ol-atomiq)
+APP_ORDER=(ol-integration ol-dataiq-batch ol-termiq ol-dataiq ol-appiq ol-next ol-agent-runtime ol-spec ol-code ol-terminal ol-coreiq ol-atomiq)
 
 # Deployment, pod label and Route are named after the app (= values "name:" in apps/<app>.yaml).
 # Apps whose objects had another name before the ol- prefix: the Service ("serviceName:" - the gateway and

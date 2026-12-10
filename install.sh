@@ -348,7 +348,7 @@ do_uninstall() {
   if [[ "$PURGE" == true ]]; then
     oc -n "$NAMESPACE" delete pvc --all
     oc -n "$NAMESPACE" delete secret -l app.kubernetes.io/part-of=ol-hub
-    oc -n "$NAMESPACE" delete secret ol-code-secrets ol-terminal-secrets coreiq-secrets atomiq-secrets dataiq-secrets dataiq-batch-secrets --ignore-not-found
+    oc -n "$NAMESPACE" delete secret ol-code-secrets ol-terminal-secrets coreiq-secrets atomiq-secrets dataiq-secrets dataiq-batch-secrets ol-agent-runtime-secrets --ignore-not-found
   else
     info "PVCs and secrets kept (re-install reuses them; --purge removes them)"
   fi

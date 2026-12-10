@@ -76,6 +76,8 @@ ensure_all_secrets() {
       ol-atomiq)    ensure_secret atomiq-secrets ADMIN_PASSKEY=@alnum:32 SETTINGS_ENCRYPTION_KEY=@hex:32 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-dataiq)    ensure_secret dataiq-secrets db-encryption-secret=@b64:32 ;;
       ol-dataiq-batch) ensure_secret dataiq-batch-secrets api-key=@hex:24 ;;
+      # Shared by both sides, so it exists whichever of the two is deployed first
+      ol-spec|ol-agent-runtime) ensure_secret ol-agent-runtime-secrets AGENT_RUNTIME_TOKEN=@hex:32 ;;
     esac
   done
 }
