@@ -1,5 +1,6 @@
-# OL Terminal 2.0.7.4 (OL-TERMINAL-RUNBOOK.md). Mounted by the Hub shell from its OWN Route
-# (<route>/remoteEntry.json), not through the gateway. hub-spa must allow https://<route>/* (install.sh adds it).
+# OL Terminal 2.0.x (ops/onprem/README.md of ol-terminal). Its tables live in olterminal_<tenant> schemas of the
+# Hub DB (envFromDb). Mounted by the Hub shell from its OWN Route (<route>/remoteEntry.json), not through the
+# gateway. hub-spa must allow https://<route>/* (install.sh adds it).
 # Do not set OL_HUB_API_KEY or OL_TOOL_LICENSE: the licence is checked per request with the caller's token.
 name: ol-terminal
 containerPort: 9093

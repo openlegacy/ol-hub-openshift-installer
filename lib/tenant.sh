@@ -12,7 +12,7 @@
 #    (the shell's licence screen calls the same route). The Hub verifies the RS256 signature, refuses expired
 #    or non-MASTER licences, truncates expirationDate to the day (every app's licence check compares that
 #    value with the JWT) and stores the row (key = the JWT, dev_key = its devKey). Run after the apps are up,
-#    when the admin role resolves (RBAC "hub" without OL-Integration, "legacy" = OL-Integration with it).
+#    when the admin role resolves (RBAC "hub", or "legacy" = OL-Integration with OL_INTEGRATION_RBAC=legacy).
 
 b64url_decode() { local s; s=$(tr '_-' '/+'); while (( ${#s} % 4 )); do s="$s="; done; printf '%s' "$s" | openssl base64 -d -A; }
 

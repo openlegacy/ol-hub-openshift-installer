@@ -50,6 +50,24 @@ done
 GEN="$ROOT/generated"; GLOBAL="$GEN/global-values.yaml"
 HELM_TIMEOUT=${HELM_TIMEOUT:-15m}
 
+# require_api <api-group> <resource> <message when missing>: the resource is served, through API discovery.
+# Retried, and its error shown: discovery fails as a whole for a moment when any aggregated API (metrics-server,
+# KEDA, ...) is restarting, and read with its error hidden that was indistinguishable from the resource missing.
+require_api() {
+  local group=$1 res=$2 missing=$3 i out=""
+  for i in 1 2 3 4 5; do
+    # a partial discovery failure still lists the groups that answered, so the resource can be there with an error
+    out=$(oc api-resources --api-group="$group" -o name 2>&1) || true
+    grep -q "^$res\." <<<"$out" && return 0
+    (( i < 5 )) && sleep 3
+  done
+  out=$(grep -v "\.$group\$" <<<"$out" | tail -n 3 | tr '\n' ' ')
+  if [[ -n "${out// /}" ]]; then
+    die "Cannot tell whether the cluster serves $res.$group: API discovery failed 5 times: $out"
+  fi
+  die "$missing"
+}
+
 preflight() {
   section "Prerequisites"
   local c; for c in oc helm jq openssl base64 curl; do need "$c"; done
@@ -58,7 +76,7 @@ preflight() {
     warn "dry run without a cluster login: set APPS_DOMAIN in the config"; return 0
   fi
   oc whoami >/dev/null 2>&1 || die "Not logged in: oc login <cluster>"
-  oc api-resources --api-group=route.openshift.io -o name 2>/dev/null | grep -q routes || die "Not an OpenShift cluster (no route.openshift.io)"
+  require_api route.openshift.io routes "Not an OpenShift cluster (no route.openshift.io)"
   info "Cluster: $(oc whoami --show-server)  user: $(oc whoami)  context: $(oc config current-context)"
   confirm "Use this cluster?" || die "Aborted"
 }
@@ -69,7 +87,7 @@ write_global_values() {
   for a in "${!APP_HOST[@]}"; do hosts=$(jq --arg k "$a" --arg v "${APP_HOST[$a]}" '. + {($k):$v}' <<<"$hosts"); done
   jq -n --arg ns "$NAMESPACE" --arg dom "$APPS_DOMAIN" --arg hub "$HUB_HOST" --arg kc "$KEYCLOAK_HOST" \
     --argjson hosts "$hosts" --arg dbh "$DB_HOST" --arg dbp "$DB_PORT" --arg dbn "$DB_NAME" \
-    --arg sc "$STORAGE_CLASS" --arg ps "$IMAGE_PULL_SECRET" '{global:{
+    --arg sc "$STORAGE_CLASS" --arg ps "$IMAGE_PULL_SECRET" --arg rbac "$OL_INTEGRATION_RBAC" '{global:{
       namespace:$ns, appsDomain:$dom, hubHost:$hub, keycloakHost:$kc, appHosts:$hosts,
       hubInternal:"http://ol-hub",
       keycloakService:"hub-enterprise-keycloak",
@@ -78,7 +96,7 @@ write_global_values() {
       issuer:("https://"+$kc+"/auth/realms/ol-hub"),
       db:{host:$dbh, port:$dbp, name:$dbn},
       dbSecret:"ol-db", hubSecret:"ol-hub-secrets", keycloakAdminSecret:"ol-keycloak-admin",
-      storageClass:$sc, imagePullSecret:$ps}}' > "$GLOBAL"
+      storageClass:$sc, imagePullSecret:$ps, integrationRbac:$rbac}}' > "$GLOBAL"
   info "Values: $GLOBAL"
 }
 
@@ -98,18 +116,51 @@ helm_up() {   # helm_up <release> <chart> [helm args...]
 
 deploy_ready() { [[ "$(oc -n "$NAMESPACE" get deploy "$1" -o jsonpath='{.status.availableReplicas}' 2>/dev/null)" == 1 ]]; }
 
-hub_apps_args() {   # --set apps.<x>=true for every selected app that is Ready
-  local args=() a
+# --set apps.<x>=true for every selected app that is Ready, or that the Hub already has switched on. An app
+# goes on only once it is Ready (its first install), but one that is on stays on while it is down: otherwise
+# any Hub upgrade - another app's add, a re-run - would drop its routes until someone re-ran the install.
+hub_apps_args() {
+  local args=() a on=""
+  [[ "$DRY_RUN" == true ]] || on=$(hub_switches_now || true)
   for a in "${SELECTED_APPS[@]}"; do
     in_list "$a" "${APPS_IN_HUB[@]}" || continue
     # an app not upgraded since the ol- prefix still runs under its old Deployment name
     if [[ "$DRY_RUN" == true ]] || deploy_ready "$a" || deploy_ready "$(app_obj "$a")"; then args+=(--set "apps.$a=true")
+    elif grep -qx -- "$a" <<<"$on"; then
+      warn "$a is not Ready - left switched on in the Hub, as it was"; args+=(--set "apps.$a=true")
     else warn "$a is not Ready - left switched off in the Hub (re-run when it is)"; fi
   done
   (( ${#args[@]} == 0 )) || printf '%s\n' "${args[@]}"
 }
 
-hub_switch() {   # Hub upgrade with every selected + Ready app switched on (no migration)
+# The Hub's switches as they are now: the apps switched on, sorted (none before the Hub is installed)
+hub_switches_now() { helm -n "$NAMESPACE" get values hub -o json 2>/dev/null | jq -r '(.apps // {}) | to_entries[] | select(.value==true) | .key' | sort; }
+
+# The image a component's Helm release runs now (its values), empty when it has none
+running_image() {   # running_image <component>
+  local rel=$1; [[ "$1" == hub || "$1" == keycloak ]] || rel=$(app_release "$1")
+  helm -n "$NAMESPACE" get values "$rel" -o json 2>/dev/null | jq -r '.image // empty' 2>/dev/null || true
+}
+
+set_component_image() {   # set_component_image <component> <image>: IMAGE_KEYCLOAK / IMAGE_HUB / IMAGE_OL_<APP> (the old IMAGE_<APP> unset)
+  local c=$1 v
+  if [[ "$c" == hub ]]; then IMAGE_HUB=$2; return 0; fi
+  if [[ "$c" == keycloak ]]; then IMAGE_KEYCLOAK=$2; return 0; fi
+  v=$(image_var "$c"); printf -v "$v" '%s' "$2"
+  if [[ -n "${APP_ALIAS[$c]:-}" ]]; then v=$(image_var "${APP_ALIAS[$c]}"); unset "$v"; fi
+}
+
+# Keycloak, the Hub and every installed app keep the image they run (add / remove: images.conf is not re-applied)
+pin_images() {
+  local c img
+  for c in keycloak hub "${INSTALLED_APPS[@]}"; do
+    img=$(running_image "$c")
+    [[ -n "$img" ]] && set_component_image "$c" "$img"
+  done
+  return 0
+}
+
+hub_switch() {   # Hub upgrade with the apps hub_apps_args switches on (no migration)
   local hub_args=()
   mapfile -t hub_args < <(hub_apps_args)
   helm_up hub "$ROOT/charts/ol-hub" --set-string "image=$IMAGE_HUB" --set-string "imagePullPolicy=$IMAGE_PULL_POLICY" \
@@ -214,6 +265,9 @@ do_add() {
   APPS_OVERRIDE="${CMD_ARGS[*]}" NO_PROMPT_APPS=true load_config
   helm -n "$NAMESPACE" status hub >/dev/null 2>&1 || die "No Hub in $NAMESPACE - run ./install.sh first"
   derive_hosts
+  # The Hub switch below re-renders the Hub: keep the image it runs, not images.conf's (a downgrade meets an
+  # already-migrated database). The new apps still come from images.conf.
+  pin_images
   local new=() a
   for a in "${SELECTED_APPS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || new+=("$a"); done
   (( ${#new[@]} )) || { info "already installed: ${CMD_ARGS[*]}"; [[ "$DRY_RUN" == true ]] || return 0; }
@@ -231,13 +285,14 @@ do_add() {
   [[ "$DRY_RUN" == true ]] || summary
 }
 
-# Remove apps: switch them off in the Hub first (a switch with no backend breaks the shell), then uninstall.
+# Remove apps: switch them off in the Hub first (so the shell stops offering them), then uninstall.
 # The app's PVC and secrets are kept (re-adding it reuses them); --purge deletes them as well.
 do_remove() {
   (( ${#CMD_ARGS[@]} )) || die "usage: ./install.sh remove <app> [<app>...]"
   preflight
   APPS_OVERRIDE="" NO_PROMPT_APPS=true load_config
   derive_hosts
+  pin_images   # the Hub switch keeps the Hub image it runs, not images.conf's (as in add)
   local a d keep=() i
   for i in "${!CMD_ARGS[@]}"; do CMD_ARGS[i]=$(canonical_app "${CMD_ARGS[$i]}"); done
   for a in "${CMD_ARGS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || die "'$a' is not installed in $NAMESPACE"; done
@@ -293,7 +348,7 @@ do_uninstall() {
   if [[ "$PURGE" == true ]]; then
     oc -n "$NAMESPACE" delete pvc --all
     oc -n "$NAMESPACE" delete secret -l app.kubernetes.io/part-of=ol-hub
-    oc -n "$NAMESPACE" delete secret ol-code-secrets ol-terminal-secrets coreiq-secrets atomiq-secrets dataiq-secrets dataiq-batch-secrets --ignore-not-found
+    oc -n "$NAMESPACE" delete secret ol-code-secrets ol-terminal-secrets coreiq-secrets atomiq-secrets dataiq-secrets dataiq-batch-secrets ol-agent-runtime-secrets --ignore-not-found
   else
     info "PVCs and secrets kept (re-install reuses them; --purge removes them)"
   fi

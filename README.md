@@ -11,7 +11,7 @@ namespace, the apps you want and the master-licence key.
 | OpenLegacy Hub 4.0.0 | `ol-hub`, with the embedded multi-app gateway (one pod: nginx 8080 → Hub JVM) |
 
 Optional apps: `ol-integration`, `ol-termiq`, `ol-dataiq` (+ `ol-dataiq-batch`), `ol-appiq`, `ol-next`,
-`ol-spec`, `ol-code`, `ol-terminal`, `ol-coreiq`, `ol-atomiq`.
+`ol-spec` (+ `ol-agent-runtime` for its AI), `ol-code`, `ol-terminal`, `ol-coreiq`, `ol-atomiq`.
 
 Contents: [Requirements](#requirements) · [How to install](#how-to-install) · [Day-2 operations](#day-2-operations) ·
 [Configuration](#configuration) · [Apps](#apps) · [What the installer does](#what-the-installer-does) ·
@@ -43,7 +43,7 @@ before it changes anything.
 | Platform | OpenShift 4.x (tested on 4.22), with the default ingress controller. Routes use edge TLS on the cluster's wildcard certificate |
 | Permissions | a user who can create a project (or is admin of an existing one) and create Deployments, Services, Routes, Secrets, ConfigMaps, PVCs and Jobs in it. No cluster-admin rights and no special SCC: every pod runs under the default `restricted-v2` SCC with an arbitrary UID |
 | Storage | a default StorageClass (or `STORAGE_CLASS`) with **ReadWriteOnce** volumes and dynamic provisioning |
-| Images | pull access to `public.ecr.aws/openlegacy/hub/*`, `public.ecr.aws/docker/library/postgres` and `docker.io/openlegacy/openlegacy-keycloak`. In a disconnected cluster, mirror them and set the `IMAGE_*` lines (and `IMAGE_PULL_SECRET` for a private registry) |
+| Images | pull access to `public.ecr.aws/openlegacy/hub/*` (Keycloak included) and `public.ecr.aws/docker/library/postgres`. In a disconnected cluster, mirror them and set the `IMAGE_*` lines (and `IMAGE_PULL_SECRET` for a private registry) |
 | DNS | the apps domain (`*.apps.<cluster>`) must resolve for the users' browsers and for the workstation |
 | Database | the bundled PostgreSQL 17, or an external PostgreSQL 17 (`DB_HOST`, `DB_PASSWORD`) with a database the user owns (the installer creates its schemas) |
 
@@ -75,7 +75,7 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | Component | Image (default tag) | Needs | CPU req | Memory req / limit | Storage | Idle memory | Own Route |
 |---|---|---|---|---|---|---|---|
 | PostgreSQL | `postgres:17` | – | 100m | 512 Mi / 2 Gi | 20 Gi PVC | 150 Mi | – |
-| Keycloak | `openlegacy-keycloak:26.8.0` | PostgreSQL | 200m | 768 Mi / 1.5 Gi | – (in PostgreSQL) | 800 Mi | yes |
+| Keycloak | `openlegacy-keycloak:26.8.2` | PostgreSQL | 200m | 768 Mi / 1.5 Gi | – (in PostgreSQL) | 800 Mi | yes |
 | Hub + gateway | `ol-hub:4.0.2-onprem` | PostgreSQL, Keycloak | 250m | 1 Gi / 3 Gi | – | 320 Mi | yes |
 | ol-integration | `ol-integration:4.0.1-onprem` | – | 250m | 1 Gi / 3 Gi | 10 Gi PVC (tenant artifacts) | 440 Mi | – |
 | ol-termiq | `ol-termiq:1.0.6-onprem` | ol-integration | 100m | 768 Mi / 2 Gi | – | 310 Mi | – |
@@ -83,11 +83,12 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | ol-dataiq-batch | `dataiq-batch:1.6.8-onprem.727b16b` | – | 100m | 512 Mi / 1.5 Gi | – | 260 Mi | yes |
 | ol-appiq | `appiq:1.3.7-onprem-embedded-fix` | ol-integration | 100m | 768 Mi / 2 Gi | – | 390 Mi | – |
 | ol-next | `ol-next:1.11.1-onprem` | – | 100m | 768 Mi / 1.5 Gi | – (emptyDir) | 320 Mi | – |
-| ol-spec | `olspec:1.0.1-onprem` | – | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
+| ol-agent-runtime | none public: set `IMAGE_OL_AGENT_RUNTIME` | – | 100m | 512 Mi / 2 Gi | – (emptyDir) | – | – |
+| ol-spec | `olspec:1.0.1-onprem` | ol-agent-runtime for AI runs (optional) | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
 | ol-code | `ol-code:3.0.55-onprem` | – | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 280 Mi | yes |
-| ol-terminal | `ol-terminal:2.0.18-onprem` | – | 100m | 512 Mi / 2 Gi | 5 Gi PVC | 370 Mi | yes |
+| ol-terminal | `ol-terminal:2.0.34-onprem` | – | 100m | 512 Mi / 2 Gi | 5 Gi PVC | 370 Mi | yes |
 | ol-coreiq | `coreiq:1.7.11-onprem.71e493e` | – | 100m | 512 Mi / 1.5 Gi | – | 600 Mi | – |
-| ol-atomiq | `atomiq:1.5.5-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
+| ol-atomiq | `atomiq:4.0.1-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
 
 Every app stores its data in the shared PostgreSQL database, and a PVC holds only local files (keys, uploads,
 workspaces). The installer adds dependencies automatically. During install and upgrade a short-lived Job runs
@@ -191,6 +192,9 @@ Common options: `-c <file>` config file (default `install.conf`), `-y` no questi
 - **Upgrade an app:** change its line in `images.conf` (or override it in `install.conf`), then re-run `./install.sh`.
 - **Re-runs are safe.** Apps already installed always stay installed and switched on, whatever `APPS` says
   (use `remove` to take one out). `remove` refuses to remove an app another installed app needs.
+- **`add` and `remove` keep the running images.** Their Hub switch keeps the Hub, Keycloak and the installed
+  apps on the images they run; only a newly added app comes from `images.conf`. To change an image, re-run
+  `./install.sh`.
 - **ol-integration's volume** (`ol-integration-data`, tenant artifacts) is new in this version. On an install made
   before it, the next `./install.sh` copies the files from the running pod onto the volume (kept in
   `generated/carry/` until they are there; an interrupted run is finished by the next one).
@@ -217,6 +221,7 @@ Common options: `-c <file>` config file (default `install.conf`), `-y` no questi
 | `EXTRA_REDIRECT_URIS` | none |
 | `DB_HOST` … `DB_PASSWORD` | bundled PostgreSQL; set `DB_HOST` + `DB_PASSWORD` for an external one |
 | `IMAGE_PULL_SECRET` | none |
+| `OL_INTEGRATION_RBAC` | `legacy`: who owns RBAC with OL-Integration attached. `legacy` = OL-Integration (public images up to 4.0.2); `hub` = the Hub, which OL-Integration hands its rows to once - set it when the Hub and OL-Integration are both from after HUB-38 (develop, 4.0.4+). A post-HUB-38 Hub does not start attached at `legacy`. It also picks where CoreIQ reads a user's tenant roles: `hub` = the Hub's auth-service, `legacy` = `/backend` |
 | `IMAGE_*` | `images.conf` |
 
 **Images:** `images.conf` has one line per component (current tags on public.ecr.aws). Override any of them
@@ -242,6 +247,7 @@ scales the old Deployment down and replaces it with the `ol-` one.
 | ol-dataiq-batch | `dataiq-batch` 80 → 8089 | `/actuator/health` | – | yes ("View job" link) |
 | ol-appiq | `appiq` 80 → 8095 | `/health` | `/remotes/appiq` | – |
 | ol-next | `ol-next` 80/8080 → 8080 | `/api` | `/remotes/ol-next` | – |
+| ol-agent-runtime | `ol-agent-runtime` 3230 → 3230 | `/healthz` | – (in-cluster only) | – |
 | ol-spec | `olspec` 80 → 3008 | `/health` | `/remotes/olspec` | – |
 | ol-code | `ol-code` 80 → 9091 | `/health` | `/remotes/olcode` | yes (standalone SPA) |
 | ol-terminal | `ol-terminal` 80 → 9093 | `/health` | loaded from its own Route | yes |
@@ -249,8 +255,10 @@ scales the old Deployment down and replaces it with the `ol-` one.
 | ol-atomiq | `atomiq` 80 → 8091 | `/health` | `/remotes/ol-atomiq` | – |
 
 Dependencies: `ol-termiq`, `ol-dataiq` and `ol-appiq` need `ol-integration`, and `ol-dataiq` needs
-`ol-dataiq-batch`. With `ol-integration` installed, RBAC comes from OL-Integration (`legacy` mode), and
-without it from the Hub (`hub` mode).
+`ol-dataiq-batch`. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
+fail. The two share the token in `ol-agent-runtime-secrets`. With `ol-integration` installed, RBAC comes from
+OL-Integration (`legacy` mode, the default) or stays with the Hub (`OL_INTEGRATION_RBAC=hub`); without it, from the
+Hub (`hub` mode).
 
 Env, volumes and secrets per app are in `apps/<app>.yaml` (comments name the runbook each value comes from).
 To add an app, add one values file, one line in `images.conf` and its catalog entry in `lib/common.sh`
@@ -270,8 +278,9 @@ To add an app, add one values file, one line in `images.conf` and its catalog en
    include the app routes.
 6. **Apps:** one Helm release per app from the universal chart `charts/ol-app` + `apps/<app>.yaml`. They start
    after the tenant exists, so the apps that migrate a schema per ACTIVE tenant at start do it right away.
-7. **Hub again**, with each app switched on (`<APP>_URL` + `<APP>_HOST/PORT`). An app is switched on only once
-   it is Ready, because a Hub switch without a live route can stop the whole shell from loading.
+7. **Hub again**, with each app switched on (`<APP>_URL` + `<APP>_HOST/PORT`). An app is switched on the first
+   time only once it is Ready. After that it stays on while it is down: a later Hub upgrade (another app's
+   `add`, a re-run) keeps it. The shell still loads with one app down; only that app fails to open.
 8. **Master licence** activated through the Hub (`MASTER_LICENSE_FILE`, below).
 
 ## Keycloak: realm `ol-hub` and the `hub-spa` redirect URIs
@@ -339,6 +348,7 @@ All secrets are in the install namespace, generated by `install.sh`. Their value
 | `ol-keycloak-admin` | `username` `password` | Keycloak master admin |
 | `ol-hub-admin-user` | `username` (`ol-hub`) `password` | the built-in admin `ol-hub` |
 | `<app>-secrets` | per app: encryption keys, admin passwords, `api-key` (dataiq-batch) | ol-code, ol-terminal, ol-coreiq, ol-atomiq, ol-dataiq, ol-dataiq-batch |
+| `ol-agent-runtime-secrets` | `AGENT_RUNTIME_TOKEN` | ol-agent-runtime and ol-spec (bearer token on the AI turns) |
 
 The encryption keys (`OL_HUB_ENCRYPT_SECRET`, `SETTINGS_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY`,
 `db-encryption-secret`) protect data stored in the database. Back them up with the database and never rotate them in place.
@@ -358,18 +368,18 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | Hub / OL-Integration show a licence pop-up; Hub log `Could not resolve the tenant role for user=…` (503) | The signed-in user has no admin role in the tenant: sign in as `ol-hub` (the built-in admin), keep `TENANT_ID` at the default, `./install.sh sync-keycloak` |
 | `licence … is already stored for tenant …` | That licence was used for another tenant. Set `TENANT_ID` to the id shown to re-run for that tenant. A new tenant needs its own licence |
 | Login redirect error "Invalid parameter: redirect_uri" | The page's origin is not in `hub-spa`: add it to `EXTRA_REDIRECT_URIS`, `./install.sh sync-keycloak` |
-| `/remotes/<app>/` 404 | App not switched on in the Hub (it was not Ready): re-run once it is |
+| `/remotes/<app>/` 404 | App not switched on in the Hub (it was not Ready at its first install): re-run once it is |
 | `/remotes/<app>/` 502 | The app's pod is down: `oc -n <ns> logs deploy/<app>` |
 | A release times out | `oc -n <ns> get events --sort-by=.lastTimestamp`; then re-run (idempotent). `HELM_TIMEOUT=30m ./install.sh` for slow nodes |
 
 ## Known limits
 
-- **Keycloak** is pinned once, by `IMAGE_KEYCLOAK` in `images.conf` (`openlegacy-keycloak:26.8.0`). Keycloak does not
+- **Keycloak** is pinned once, by `IMAGE_KEYCLOAK` in `images.conf` (`openlegacy-keycloak:26.8.2`). Keycloak does not
   support downgrades: never install an older version over an existing realm database. The release zip from the
   ol-hub repository takes its version from that repository's `ops/onprem/versions.env`; see `VERSION` in the zip.
 - The Hub image must include the gateway route of every app you install (`ol-hub:4.0.0-onprem` from 2026-10-21 has all of them; an earlier build lacked AtomIQ and CoreIQ). `./install.sh status` lists every `/remotes/...` with its HTTP code.
 - AtomIQ `1.5.3-onprem`'s app switcher shows six apps until the image is rebuilt with the enterprise-edition fix
-  (atomiq #69). The default is now `1.5.5-onprem`.
+  (atomiq #69). The default is now `4.0.1-onprem`.
 
 ## Layout
 

@@ -19,6 +19,10 @@ env:
   AUTH_DOMAIN: "https://{{ .Values.global.keycloakHost }}"
   OL_MCP_BASE_URL: "https://{{ .Values.global.hubHost }}/coreiq"   # MCP through the Hub gateway
   OL_DB_SCHEMA: coreiq
+  # Where a user's Hub tenant roles are read (a Hub tenant admin is a CoreIQ admin). CoreIQ's ol-common 1.13 falls back
+  # to <hub>/backend, which answers them only while OL-Integration owns RBAC; from HUB-38 (OL_INTEGRATION_RBAC=hub)
+  # the Hub's auth-service does, and /backend answers 404, so only the admin passkey works.
+  OL_TENANT_ROLES_BASE_URL: '{{ .Values.global.hubInternal }}/{{ if eq .Values.global.integrationRbac "hub" }}auth-service{{ else }}backend{{ end }}'
   JAVA_OPTS: -Xmx1024m -Xms256m
 secretEnv:
   # unset, the entrypoint generates a random key on every start

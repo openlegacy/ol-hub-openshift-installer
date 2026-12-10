@@ -26,3 +26,11 @@ env:
   SERVER_MAX_BODY_SIZE: "104857600"
   BACKEND_CORS_ORIGINS: "*"
   JAVA_OPTS: -Xmx1536m -Xms256m
+  # AI turns run on the OL Agent Runtime (app ol-agent-runtime). OL_SELF_URL is where the runtime calls this
+  # backend's per-run MCP server back: its host (the Service olspec) is the runtime's only callback host.
+  # Images up to 1.0.1 ignore these three.
+  OL_AGENT_RUNTIME_URL: http://ol-agent-runtime:3230
+  OL_SELF_URL: http://olspec
+secretEnv:
+  # Same token as the runtime's AGENT_RUNTIME_TOKEN (the secret is created with either app)
+  OL_AGENT_RUNTIME_TOKEN: {secret: ol-agent-runtime-secrets, key: AGENT_RUNTIME_TOKEN, optional: true}

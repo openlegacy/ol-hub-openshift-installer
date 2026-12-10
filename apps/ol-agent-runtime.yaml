@@ -1,0 +1,27 @@
+# OL Agent Runtime (github.com/openlegacy/ol-agent-runtime): the stateless HTTP service OL-Spec posts its AI
+# turns to (POST /v1/turns, NDJSON back). In-cluster only - no Hub remote, no public host, no database.
+# OL-Spec reaches it at http://ol-agent-runtime:3230 with the shared bearer token in ol-agent-runtime-secrets,
+# and the runtime calls back only to the hosts on AGENT_RUNTIME_CALLBACK_HOSTS (OL-Spec's Service, olspec).
+# Nothing on its filesystem outlives a turn: /scratch is an emptyDir (workspaces and data are disjoint dirs).
+# Turns use the tenant's AI connection from OL-Spec's AI settings, never the pod's own credentials.
+# No public image yet: set IMAGE_OL_AGENT_RUNTIME (install.conf, or deploy ol-agent-runtime=<image>).
+name: ol-agent-runtime
+containerPort: 3230
+service:
+  ports:
+    - {name: http, port: 3230}
+probes: {path: /healthz}
+resources:
+  requests: {cpu: 100m, memory: 512Mi}
+  limits: {memory: 2Gi}
+envFromDb: false
+emptyDirs: [/scratch, /tmp]
+env:
+  AGENT_RUNTIME_PORT: "3230"
+  AGENT_RUNTIME_WORKSPACES_ROOT: /scratch/workspaces
+  AGENT_RUNTIME_DATA_DIR: /scratch/data
+  PI_CODING_AGENT_DIR: /scratch/data/pi
+  AGENT_RUNTIME_CALLBACK_HOSTS: olspec
+  AGENT_RUNTIME_MAX_TURN_TIMEOUT: "7200"
+secretEnv:
+  AGENT_RUNTIME_TOKEN: {secret: ol-agent-runtime-secrets, key: AGENT_RUNTIME_TOKEN}
