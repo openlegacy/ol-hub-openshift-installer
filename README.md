@@ -86,7 +86,7 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | ol-agent-runtime | none public: set `IMAGE_OL_AGENT_RUNTIME` | – | 100m | 512 Mi / 2 Gi | – (emptyDir) | – | – |
 | ol-spec | `olspec:1.0.1-onprem` | ol-agent-runtime for AI runs (optional) | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
 | ol-code | `ol-code:3.0.55-onprem` | – | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 280 Mi | yes |
-| ol-terminal | `ol-terminal:2.0.18-onprem` | – | 100m | 512 Mi / 2 Gi | 5 Gi PVC | 370 Mi | yes |
+| ol-terminal | `ol-terminal:2.0.34-onprem` | – | 100m | 512 Mi / 2 Gi | 5 Gi PVC | 370 Mi | yes |
 | ol-coreiq | `coreiq:1.7.11-onprem.71e493e` | – | 100m | 512 Mi / 1.5 Gi | – | 600 Mi | – |
 | ol-atomiq | `atomiq:1.5.5-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
 
