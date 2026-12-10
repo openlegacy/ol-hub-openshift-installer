@@ -302,6 +302,7 @@ syncs the realm with `kcadm` inside the Keycloak pod (`./install.sh sync-keycloa
 | `hub-spa` → Valid redirect URIs | `https://<hub host>/*`, plus `https://<route>/*` of every installed app with its own Route (`ol-code`, `ol-terminal`, `ol-dataiq-batch`), plus `EXTRA_REDIRECT_URIS`. Existing URIs are kept (union). |
 | `hub-spa` → Web origins | `+` (= every redirect URI's origin) |
 | User profile → Unmanaged attributes | `Enabled`. Otherwise Keycloak silently drops `ol-tenantId`, `ol-company` and `ol-fullname` |
+| `hub-client` → Client scopes | `kc-admin-api` added. Keycloak 26.8 refuses Admin REST API calls without it (401), and the Hub makes all its user and role reads with `hub-client`, so changing a password fails with "Check your current password". New realms get it from the realm file; this adds it to realms imported before. |
 | User `ol-hub` (id `9a780e8b-ba98-4f0c-8424-4e4cc27b1f67`) | **The built-in admin.** The Hub (`auth.tenant_user_role`) and OL-Integration (`data_<tenant>.user_role`) seed exactly this id as admin of the default tenant, so the user must have it. It is created by Keycloak partial import, the only admin API that keeps an id. Email `HUB_ADMIN_EMAIL`. `ol-tenantId` = the tenant and `ol-company` = its organization; the `hub-spa` mappers copy them into every token (`https://ol.tenants/tenantId`). The admin role rows are ensured as well. Password: secret `ol-hub-admin-user`. |
 
 To do the same by hand in the admin console, open realm `ol-hub` → Clients → `hub-spa` → Settings. Under
@@ -363,6 +364,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | Licence activation fails with HTTP `000` | the workstation cannot reach the Hub/Keycloak Route over HTTPS (proxy, VPN, DNS). Fix access and run `./install.sh create-tenant` |
 | Pod `Pending` | not enough free CPU/memory on any worker (see [Hardware sizing](#hardware-sizing)) or no default StorageClass: `oc -n <ns> describe pod <pod>` |
 | `ImagePullBackOff` | the image is not reachable from the cluster: mirror it, set `IMAGE_*` / `IMAGE_PULL_SECRET` |
+| Changing a password fails with "Check your current password" although it is right; the Hub log shows `POST /auth-service/api/v1/users/password/change 401` | `hub-client` lacks the `kc-admin-api` scope (Keycloak 26.8), so Keycloak answers every Admin API call 401: `./install.sh sync-keycloak` |
 | App answers 401 with a valid session | Issuer or JWKS: check the app's `KEYCLOAK_*` against the Keycloak section; `./install.sh sync-keycloak` |
 | App answers 403 "Tenant not found or inactive" / licence not valid | No tenant (set `MASTER_LICENSE_FILE`, `./install.sh create-tenant`), the user is not linked to it (`./install.sh sync-keycloak`), or the licence is past expiry + grace |
 | Hub / OL-Integration show a licence pop-up; Hub log `Could not resolve the tenant role for user=…` (503) | The signed-in user has no admin role in the tenant: sign in as `ol-hub` (the built-in admin), keep `TENANT_ID` at the default, `./install.sh sync-keycloak` |
