@@ -43,7 +43,7 @@ before it changes anything.
 | Platform | OpenShift 4.x (tested on 4.22), with the default ingress controller. Routes use edge TLS on the cluster's wildcard certificate |
 | Permissions | a user who can create a project (or is admin of an existing one) and create Deployments, Services, Routes, Secrets, ConfigMaps, PVCs and Jobs in it. No cluster-admin rights and no special SCC: every pod runs under the default `restricted-v2` SCC with an arbitrary UID |
 | Storage | a default StorageClass (or `STORAGE_CLASS`) with **ReadWriteOnce** volumes and dynamic provisioning |
-| Images | pull access to `public.ecr.aws/openlegacy/hub/*`, `public.ecr.aws/docker/library/postgres` and `docker.io/openlegacy/openlegacy-keycloak`. In a disconnected cluster, mirror them and set the `IMAGE_*` lines (and `IMAGE_PULL_SECRET` for a private registry) |
+| Images | pull access to `public.ecr.aws/openlegacy/hub/*` (Keycloak included) and `public.ecr.aws/docker/library/postgres`. In a disconnected cluster, mirror them and set the `IMAGE_*` lines (and `IMAGE_PULL_SECRET` for a private registry) |
 | DNS | the apps domain (`*.apps.<cluster>`) must resolve for the users' browsers and for the workstation |
 | Database | the bundled PostgreSQL 17, or an external PostgreSQL 17 (`DB_HOST`, `DB_PASSWORD`) with a database the user owns (the installer creates its schemas) |
 
@@ -75,7 +75,7 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | Component | Image (default tag) | Needs | CPU req | Memory req / limit | Storage | Idle memory | Own Route |
 |---|---|---|---|---|---|---|---|
 | PostgreSQL | `postgres:17` | – | 100m | 512 Mi / 2 Gi | 20 Gi PVC | 150 Mi | – |
-| Keycloak | `openlegacy-keycloak:26.8.0` | PostgreSQL | 200m | 768 Mi / 1.5 Gi | – (in PostgreSQL) | 800 Mi | yes |
+| Keycloak | `openlegacy-keycloak:26.8.2` | PostgreSQL | 200m | 768 Mi / 1.5 Gi | – (in PostgreSQL) | 800 Mi | yes |
 | Hub + gateway | `ol-hub:4.0.2-onprem` | PostgreSQL, Keycloak | 250m | 1 Gi / 3 Gi | – | 320 Mi | yes |
 | ol-integration | `ol-integration:4.0.1-onprem` | – | 250m | 1 Gi / 3 Gi | 10 Gi PVC (tenant artifacts) | 440 Mi | – |
 | ol-termiq | `ol-termiq:1.0.6-onprem` | ol-integration | 100m | 768 Mi / 2 Gi | – | 310 Mi | – |
@@ -374,7 +374,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 
 ## Known limits
 
-- **Keycloak** is pinned once, by `IMAGE_KEYCLOAK` in `images.conf` (`openlegacy-keycloak:26.8.0`). Keycloak does not
+- **Keycloak** is pinned once, by `IMAGE_KEYCLOAK` in `images.conf` (`openlegacy-keycloak:26.8.2`). Keycloak does not
   support downgrades: never install an older version over an existing realm database. The release zip from the
   ol-hub repository takes its version from that repository's `ops/onprem/versions.env`; see `VERSION` in the zip.
 - The Hub image must include the gateway route of every app you install (`ol-hub:4.0.0-onprem` from 2026-10-21 has all of them; an earlier build lacked AtomIQ and CoreIQ). `./install.sh status` lists every `/remotes/...` with its HTTP code.
