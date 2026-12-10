@@ -191,6 +191,9 @@ Common options: `-c <file>` config file (default `install.conf`), `-y` no questi
 - **Upgrade an app:** change its line in `images.conf` (or override it in `install.conf`), then re-run `./install.sh`.
 - **Re-runs are safe.** Apps already installed always stay installed and switched on, whatever `APPS` says
   (use `remove` to take one out). `remove` refuses to remove an app another installed app needs.
+- **`add` and `remove` keep the running images.** Their Hub switch keeps the Hub, Keycloak and the installed
+  apps on the images they run; only a newly added app comes from `images.conf`. To change an image, re-run
+  `./install.sh`.
 - **ol-integration's volume** (`ol-integration-data`, tenant artifacts) is new in this version. On an install made
   before it, the next `./install.sh` copies the files from the running pod onto the volume (kept in
   `generated/carry/` until they are there; an interrupted run is finished by the next one).

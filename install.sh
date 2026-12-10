@@ -136,6 +136,30 @@ hub_apps_args() {
 # The Hub's switches as they are now: the apps switched on, sorted (none before the Hub is installed)
 hub_switches_now() { helm -n "$NAMESPACE" get values hub -o json 2>/dev/null | jq -r '(.apps // {}) | to_entries[] | select(.value==true) | .key' | sort; }
 
+# The image a component's Helm release runs now (its values), empty when it has none
+running_image() {   # running_image <component>
+  local rel=$1; [[ "$1" == hub || "$1" == keycloak ]] || rel=$(app_release "$1")
+  helm -n "$NAMESPACE" get values "$rel" -o json 2>/dev/null | jq -r '.image // empty' 2>/dev/null || true
+}
+
+set_component_image() {   # set_component_image <component> <image>: IMAGE_KEYCLOAK / IMAGE_HUB / IMAGE_OL_<APP> (the old IMAGE_<APP> unset)
+  local c=$1 v
+  if [[ "$c" == hub ]]; then IMAGE_HUB=$2; return 0; fi
+  if [[ "$c" == keycloak ]]; then IMAGE_KEYCLOAK=$2; return 0; fi
+  v=$(image_var "$c"); printf -v "$v" '%s' "$2"
+  if [[ -n "${APP_ALIAS[$c]:-}" ]]; then v=$(image_var "${APP_ALIAS[$c]}"); unset "$v"; fi
+}
+
+# Keycloak, the Hub and every installed app keep the image they run (add / remove: images.conf is not re-applied)
+pin_images() {
+  local c img
+  for c in keycloak hub "${INSTALLED_APPS[@]}"; do
+    img=$(running_image "$c")
+    [[ -n "$img" ]] && set_component_image "$c" "$img"
+  done
+  return 0
+}
+
 hub_switch() {   # Hub upgrade with the apps hub_apps_args switches on (no migration)
   local hub_args=()
   mapfile -t hub_args < <(hub_apps_args)
@@ -241,6 +265,9 @@ do_add() {
   APPS_OVERRIDE="${CMD_ARGS[*]}" NO_PROMPT_APPS=true load_config
   helm -n "$NAMESPACE" status hub >/dev/null 2>&1 || die "No Hub in $NAMESPACE - run ./install.sh first"
   derive_hosts
+  # The Hub switch below re-renders the Hub: keep the image it runs, not images.conf's (a downgrade meets an
+  # already-migrated database). The new apps still come from images.conf.
+  pin_images
   local new=() a
   for a in "${SELECTED_APPS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || new+=("$a"); done
   (( ${#new[@]} )) || { info "already installed: ${CMD_ARGS[*]}"; [[ "$DRY_RUN" == true ]] || return 0; }
@@ -258,13 +285,14 @@ do_add() {
   [[ "$DRY_RUN" == true ]] || summary
 }
 
-# Remove apps: switch them off in the Hub first (a switch with no backend breaks the shell), then uninstall.
+# Remove apps: switch them off in the Hub first (so the shell stops offering them), then uninstall.
 # The app's PVC and secrets are kept (re-adding it reuses them); --purge deletes them as well.
 do_remove() {
   (( ${#CMD_ARGS[@]} )) || die "usage: ./install.sh remove <app> [<app>...]"
   preflight
   APPS_OVERRIDE="" NO_PROMPT_APPS=true load_config
   derive_hosts
+  pin_images   # the Hub switch keeps the Hub image it runs, not images.conf's (as in add)
   local a d keep=() i
   for i in "${!CMD_ARGS[@]}"; do CMD_ARGS[i]=$(canonical_app "${CMD_ARGS[$i]}"); done
   for a in "${CMD_ARGS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || die "'$a' is not installed in $NAMESPACE"; done
