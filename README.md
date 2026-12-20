@@ -221,7 +221,7 @@ Common options: `-c <file>` config file (default `install.conf`), `-y` no questi
 | `EXTRA_REDIRECT_URIS` | none |
 | `DB_HOST` … `DB_PASSWORD` | bundled PostgreSQL; set `DB_HOST` + `DB_PASSWORD` for an external one |
 | `IMAGE_PULL_SECRET` | none |
-| `OL_INTEGRATION_RBAC` | `legacy`: who owns RBAC with OL-Integration attached. `legacy` = OL-Integration (public images up to 4.0.2); `hub` = the Hub, which OL-Integration hands its rows to once - set it when the Hub and OL-Integration are both from after HUB-38 (develop, 4.0.4+). A post-HUB-38 Hub does not start attached at `legacy`. It also picks where CoreIQ reads a user's tenant roles: `hub` = the Hub's auth-service, `legacy` = `/backend` |
+| `OL_INTEGRATION_RBAC` | `auto`: who answers RBAC with OL-Integration attached, by Hub version. **Hub 4.0.3 and earlier: `legacy`** (OL-Integration's `data_<tenant>` is the authority). **Hub 4.0.4 and later: `hub`** (the Hub is the authority; OL-Integration hands its rows over once, the Hub gets `OL_GROUP_EVENTS_ENABLED=true`, and `install.sh` generates `OL_INTEGRATION_RBAC_APP_KEY` and the matching `OL_RBAC_APP_KEYS=ol-integration=<key>` in `ol-hub-secrets`; OL-Integration 4.0.5 and later do not start without the key). `auto` reads the version from the `IMAGE_HUB` tag (a tag without a version counts as `hub`). Use a Hub and an OL-Integration of the same release; the installer warns when they differ. Moving an attached install from 4.0.3 to 4.0.4+ hands RBAC over to the Hub for good: back up the database first. It also picks where CoreIQ reads a user's tenant roles: `hub` = the Hub's auth-service, `legacy` = `/backend` |
 | `IMAGE_*` | `images.conf` |
 
 **Images:** `images.conf` has one line per component (current tags on public.ecr.aws). Override any of them

@@ -16,4 +16,9 @@
 - name: {{ . }}
   valueFrom: {secretKeyRef: {name: {{ $root.Values.global.hubSecret }}, key: {{ . }}}}
 {{- end }}
+{{- /* Hub 4.0.4 and later refuse to start attached unless OL_RBAC_APP_KEYS binds ol-integration (lib/secrets.sh) */}}
+{{- if and (index .Values.apps "ol-integration") (eq (toString .Values.global.integrationRbac) "hub") }}
+- name: OL_RBAC_APP_KEYS
+  valueFrom: {secretKeyRef: {name: {{ $root.Values.global.hubSecret }}, key: OL_RBAC_APP_KEYS}}
+{{- end }}
 {{- end -}}

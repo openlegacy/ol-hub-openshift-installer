@@ -55,3 +55,5 @@ secretEnv:
   OL_HUB_ENCRYPT_SECRET: {secret: "{{ .Values.global.hubSecret }}", key: OL_HUB_ENCRYPT_SECRET}
   OL_HUB_PK_API_KEY_SIGN: {secret: "{{ .Values.global.hubSecret }}", key: OL_HUB_PK_API_KEY_SIGN}
   KEYCLOAK_MANAGEMENT_CLIENT_SECRET: {secret: "{{ .Values.global.hubSecret }}", key: KEYCLOAK_MANAGEMENT_CLIENT_SECRET}
+  # Its entry in the Hub's OL_RBAC_APP_KEYS (OL_INTEGRATION_RBAC = hub, Hub 4.0.4 and later); absent with legacy
+  OL_RBAC_APP_KEY: {secret: "{{ .Values.global.hubSecret }}", key: OL_INTEGRATION_RBAC_APP_KEY, optional: true}

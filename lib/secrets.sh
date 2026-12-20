@@ -81,6 +81,7 @@ ensure_all_secrets() {
   # Hub secrets; KEYCLOAK_MANAGEMENT_CLIENT_SECRET is also the realm's hub-client secret
   ensure_secret ol-hub-secrets OL_HUB_ENCRYPT_SECRET=@alnum:32 OL_HUB_PK_API_KEY_SIGN=@pksign \
     OL_INTERNAL_SERVICE_SECRET=@hex:32 KEYCLOAK_MANAGEMENT_CLIENT_SECRET=@alnum:32
+  [[ "$(integration_rbac)" == hub ]] && ensure_integration_app_key
   ensure_secret ol-hub-admin-user username="$HUB_ADMIN_USER" password=@alnum:20
   if [[ "$(secret_value ol-hub-admin-user username)" != "$HUB_ADMIN_USER" ]]; then   # installs made before the fixed admin
     oc -n "$NAMESPACE" patch secret ol-hub-admin-user --type=merge -p "{\"stringData\":{\"username\":\"$HUB_ADMIN_USER\"}}" >/dev/null
@@ -117,4 +118,23 @@ set_app_secret() {
   rm -rf "$tmp"; : "$kv"
   ok "secret/$name: $key set"
   oc -n "$NAMESPACE" rollout restart "deploy/$app" >/dev/null 2>&1 && info "restarted deploy/$app"
+}
+
+# Hub 4.0.4 and later (integration_rbac = hub): the Hub refuses OL-Integration's grant writes, and refuses to start
+# attached, unless OL_RBAC_APP_KEYS binds ol-integration to the key OL-Integration sends as OL_RBAC_APP_KEY. Both live
+# in ol-hub-secrets; generated once, and an operator's own OL_RBAC_APP_KEYS is kept.
+ensure_integration_app_key() {
+  local had keys
+  had=$(secret_value ol-hub-secrets OL_INTEGRATION_RBAC_APP_KEY)
+  ensure_secret ol-hub-secrets "OL_INTEGRATION_RBAC_APP_KEY=oli-$(gen_hex 24)"
+  keys=$(secret_value ol-hub-secrets OL_RBAC_APP_KEYS)
+  if [[ -z "$keys" ]]; then
+    ensure_secret ol-hub-secrets "OL_RBAC_APP_KEYS=ol-integration=$(secret_value ol-hub-secrets OL_INTEGRATION_RBAC_APP_KEY)"
+  elif [[ ",$keys," != *,ol-integration=* ]]; then
+    warn "OL_RBAC_APP_KEYS in ol-hub-secrets does not bind ol-integration: the Hub refuses to start attached until it does"
+  fi
+  # A running OL-Integration reads its key only at start
+  if [[ -z "$had" ]] && oc -n "$NAMESPACE" get deploy ol-integration >/dev/null 2>&1; then
+    oc -n "$NAMESPACE" rollout restart deploy/ol-integration >/dev/null && info "restarted deploy/ol-integration to pick up its RBAC app key"
+  fi
 }
