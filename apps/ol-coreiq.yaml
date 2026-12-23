@@ -1,4 +1,4 @@
-# CoreIQ 1.7.4 (COREIQ-RUNBOOK.md). Hub remote /remotes/ol-coreiq (Hub image 17fe9420... or later). Own schema coreiq.
+# CoreIQ 1.7.11 (COREIQ-RUNBOOK.md). Hub remote /remotes/ol-coreiq (Hub image 17fe9420... or later). Own schema coreiq.
 # /health is the unauthenticated probe (/api/health answers 401 with Hub sign-in on).
 # Do not set OL_HUB_IAM_* next to KEYCLOAK_* (they win when set), OL_TOOL_LICENSE or OL_HUB_API_KEY.
 name: ol-coreiq
@@ -20,9 +20,14 @@ env:
   OL_MCP_BASE_URL: "https://{{ .Values.global.hubHost }}/coreiq"   # MCP through the Hub gateway
   OL_DB_SCHEMA: coreiq
   # Where a user's Hub tenant roles are read (a Hub tenant admin is a CoreIQ admin). CoreIQ's ol-common 1.13 falls back
-  # to <hub>/backend, which answers them only while OL-Integration owns RBAC; from HUB-38 (OL_INTEGRATION_RBAC=hub)
-  # the Hub's auth-service does, and /backend answers 404, so only the admin passkey works.
+  # to <hub>/backend, which answers them only while OL-Integration owns RBAC; once the Hub owns it the Hub's
+  # auth-service does, and /backend answers 404, so only the admin passkey works.
   OL_TENANT_ROLES_BASE_URL: '{{ .Values.global.hubInternal }}/{{ if eq .Values.global.integrationRbac "hub" }}auth-service{{ else }}backend{{ end }}'
+  # On, CoreIQ registers its RBAC resource types with the Hub and gates its own routes on Hub grants
+  # (/api/admin/* then needs coreiq:admin as well as the admin passkey). Off, it stays standalone.
+  OL_HUB_PLATFORM_FEATURES: '{{ eq .Values.global.integrationRbac "hub" }}'
+  OL_AUTH_SERVICE_INTERNAL_URL: "{{ .Values.global.hubInternal }}"
+  OL_AUTH_SERVICE_INTERNAL_PORT: "9095"
   JAVA_OPTS: -Xmx1024m -Xms256m
 secretEnv:
   # unset, the entrypoint generates a random key on every start
@@ -30,3 +35,6 @@ secretEnv:
   ADMIN_PASSKEY: {secret: coreiq-secrets, key: ADMIN_PASSKEY}
   OL_ADMIN: {secret: coreiq-secrets, key: OL_ADMIN}
   OL_PASSWORD: {secret: coreiq-secrets, key: OL_PASSWORD}
+  OL_INTERNAL_SERVICE_SECRET: {secret: "{{ .Values.global.hubSecret }}", key: OL_INTERNAL_SERVICE_SECRET}
+  # Its entry in the Hub's OL_RBAC_APP_KEYS; absent while the platform features are off
+  OL_RBAC_APP_KEY: {secret: "{{ .Values.global.hubSecret }}", key: OL_COREIQ_RBAC_APP_KEY, optional: true}

@@ -92,7 +92,8 @@ ensure_all_secrets() {
     case $a in
       ol-code)      ensure_secret ol-code-secrets OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-terminal)  ensure_secret ol-terminal-secrets OL_ADMIN=admin OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
-      ol-coreiq)    ensure_secret coreiq-secrets CREDENTIAL_ENCRYPTION_KEY=@hex:32 ADMIN_PASSKEY=@alnum:32 OL_ADMIN=admin OL_PASSWORD=@alnum:24 ;;
+      ol-coreiq)    ensure_secret coreiq-secrets CREDENTIAL_ENCRYPTION_KEY=@hex:32 ADMIN_PASSKEY=@alnum:32 OL_ADMIN=admin OL_PASSWORD=@alnum:24
+                    if [[ "$(integration_rbac)" == hub ]]; then ensure_coreiq_app_key; fi ;;
       ol-atomiq)    ensure_secret atomiq-secrets ADMIN_PASSKEY=@alnum:32 SETTINGS_ENCRYPTION_KEY=@hex:32 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-dataiq)    ensure_secret dataiq-secrets db-encryption-secret=@b64url:32; repair_dataiq_key ;;
       ol-dataiq-batch) ensure_secret dataiq-batch-secrets api-key=@hex:24 ;;
@@ -136,5 +137,32 @@ ensure_integration_app_key() {
   # A running OL-Integration reads its key only at start
   if [[ -z "$had" ]] && oc -n "$NAMESPACE" get deploy ol-integration >/dev/null 2>&1; then
     oc -n "$NAMESPACE" rollout restart deploy/ol-integration >/dev/null && info "restarted deploy/ol-integration to pick up its RBAC app key"
+  fi
+}
+
+# With integration_rbac = hub, CoreIQ runs the Hub's platform features and registers its resource types over the
+# Hub's internal port. The Hub takes that call only while OL_RBAC_APP_KEYS binds coreiq to the key CoreIQ sends as
+# OL_RBAC_APP_KEY. Generated once, and every entry already in the list is kept.
+ensure_coreiq_app_key() {
+  local had key keys tmp d
+  had=$(secret_value ol-hub-secrets OL_COREIQ_RBAC_APP_KEY)
+  ensure_secret ol-hub-secrets "OL_COREIQ_RBAC_APP_KEY=coreiq-$(gen_hex 24)"
+  key=$(secret_value ol-hub-secrets OL_COREIQ_RBAC_APP_KEY)
+  keys=$(secret_value ol-hub-secrets OL_RBAC_APP_KEYS)
+  if [[ -z "$keys" ]]; then
+    ensure_secret ol-hub-secrets "OL_RBAC_APP_KEYS=coreiq=$key"
+  elif [[ ",$keys," != *,coreiq=* ]]; then
+    tmp=$(mktemp -d); chmod 700 "$tmp"
+    printf '%s,coreiq=%s' "$keys" "$key" > "$tmp/v"
+    jq -n --rawfile v "$tmp/v" '{data:{OL_RBAC_APP_KEYS:($v|@base64)}}' > "$tmp/p.json"
+    oc -n "$NAMESPACE" patch secret ol-hub-secrets --type=merge --patch-file "$tmp/p.json" >/dev/null
+    rm -rf "$tmp"
+    ok "secret/ol-hub-secrets: OL_RBAC_APP_KEYS now binds coreiq"
+    oc -n "$NAMESPACE" rollout restart deploy/ol-hub >/dev/null 2>&1 && info "restarted deploy/ol-hub"   # reads the list only at start
+  fi
+  if [[ -z "$had" ]]; then   # a running CoreIQ reads its key only at start
+    for d in ol-coreiq "$(app_obj ol-coreiq)"; do
+      oc -n "$NAMESPACE" rollout restart "deploy/$d" >/dev/null 2>&1 && { info "restarted deploy/$d to pick up its RBAC app key"; break; }
+    done
   fi
 }
