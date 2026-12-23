@@ -60,9 +60,13 @@ spec:
             {{- end }}
           {{- end }}
           env:
+            {{- /* An entry that renders empty is left out, so the app sees it unset rather than "" */}}
             {{- range $k := keys .Values.env | sortAlpha }}
+            {{- $v := tpl (toString (index $root.Values.env $k)) $root }}
+            {{- if $v }}
             - name: {{ $k }}
-              value: {{ tpl (toString (index $root.Values.env $k)) $root | quote }}
+              value: {{ $v | quote }}
+            {{- end }}
             {{- end }}
             {{- range $k := keys .Values.dbEnv | sortAlpha }}
             - name: {{ $k }}
@@ -70,14 +74,17 @@ spec:
             {{- end }}
             {{- range $k := keys .Values.secretEnv | sortAlpha }}
             {{- $s := index $root.Values.secretEnv $k }}
+            {{- $n := tpl $s.secret $root }}
+            {{- if $n }}
             - name: {{ $k }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ tpl $s.secret $root }}
+                  name: {{ $n }}
                   key: {{ $s.key }}
                   {{- if $s.optional }}
                   optional: true
                   {{- end }}
+            {{- end }}
             {{- end }}
           startupProbe:
             httpGet: {path: {{ .Values.probes.path }}, port: http}

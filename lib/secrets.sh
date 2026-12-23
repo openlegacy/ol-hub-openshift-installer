@@ -93,7 +93,7 @@ ensure_all_secrets() {
       ol-code)      ensure_secret ol-code-secrets OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-terminal)  ensure_secret ol-terminal-secrets OL_ADMIN=admin OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-coreiq)    ensure_secret coreiq-secrets CREDENTIAL_ENCRYPTION_KEY=@hex:32 ADMIN_PASSKEY=@alnum:32 OL_ADMIN=admin OL_PASSWORD=@alnum:24
-                    if [[ "$(integration_rbac)" == hub ]]; then ensure_coreiq_app_key; fi ;;
+                    if [[ "$(coreiq_rbac)" == hub ]]; then ensure_coreiq_app_key; fi ;;
       ol-atomiq)    ensure_secret atomiq-secrets ADMIN_PASSKEY=@alnum:32 SETTINGS_ENCRYPTION_KEY=@hex:32 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-dataiq)    ensure_secret dataiq-secrets db-encryption-secret=@b64url:32; repair_dataiq_key ;;
       ol-dataiq-batch) ensure_secret dataiq-batch-secrets api-key=@hex:24 ;;
@@ -140,9 +140,8 @@ ensure_integration_app_key() {
   fi
 }
 
-# With integration_rbac = hub, CoreIQ runs the Hub's platform features and registers its resource types over the
-# Hub's internal port. The Hub takes that call only while OL_RBAC_APP_KEYS binds coreiq to the key CoreIQ sends as
-# OL_RBAC_APP_KEY. Generated once, and every entry already in the list is kept.
+# At hub posture CoreIQ registers its resource types over the Hub's internal port, which the Hub takes only while
+# OL_RBAC_APP_KEYS binds coreiq to the key CoreIQ sends as OL_RBAC_APP_KEY.
 ensure_coreiq_app_key() {
   local had key keys tmp d
   had=$(secret_value ol-hub-secrets OL_COREIQ_RBAC_APP_KEY)
@@ -158,11 +157,16 @@ ensure_coreiq_app_key() {
     oc -n "$NAMESPACE" patch secret ol-hub-secrets --type=merge --patch-file "$tmp/p.json" >/dev/null
     rm -rf "$tmp"
     ok "secret/ol-hub-secrets: OL_RBAC_APP_KEYS now binds coreiq"
-    oc -n "$NAMESPACE" rollout restart deploy/ol-hub >/dev/null 2>&1 && info "restarted deploy/ol-hub"   # reads the list only at start
+    if oc -n "$NAMESPACE" get deploy ol-hub >/dev/null 2>&1; then   # the Hub reads the list only at start
+      oc -n "$NAMESPACE" rollout restart deploy/ol-hub >/dev/null && info "restarted deploy/ol-hub"
+    fi
   fi
   if [[ -z "$had" ]]; then   # a running CoreIQ reads its key only at start
-    for d in ol-coreiq "$(app_obj ol-coreiq)"; do
-      oc -n "$NAMESPACE" rollout restart "deploy/$d" >/dev/null 2>&1 && { info "restarted deploy/$d to pick up its RBAC app key"; break; }
+    for d in ol-coreiq "$(app_obj ol-coreiq)"; do   # an app not upgraded since the ol- prefix keeps its old name
+      if oc -n "$NAMESPACE" get deploy "$d" >/dev/null 2>&1; then
+        oc -n "$NAMESPACE" rollout restart "deploy/$d" >/dev/null && info "restarted deploy/$d to pick up its RBAC app key"
+        break
+      fi
     done
   fi
 }
