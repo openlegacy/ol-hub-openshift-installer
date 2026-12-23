@@ -225,6 +225,17 @@ integration_rbac() {
     *) rbac_of_version "$(image_version "$IMAGE_HUB")" ;;
   esac
 }
+# CoreIQ's own posture, stricter on auto: a tag with no x.y.z (latest, a digest, a build hash) leaves CoreIQ
+# standalone instead of counting as a current Hub. A wrong guess for OL-Integration stops the Hub at boot, so it
+# is loud; a wrong guess here only locks CoreIQ admin to the passkey. OL_INTEGRATION_RBAC=hub opts in.
+coreiq_rbac() {
+  local v
+  case "$OL_INTEGRATION_RBAC" in
+    legacy|hub) echo "$OL_INTEGRATION_RBAC"; return 0 ;;
+  esac
+  v=$(image_version "$IMAGE_HUB")
+  if [[ -z "$v" ]]; then echo legacy; else rbac_of_version "$v"; fi
+}
 report_integration_rbac() {   # one line, and a warning when OL-Integration's image is from the other side of 4.0.4
   local rbac oli how
   rbac=$(integration_rbac)
@@ -233,5 +244,8 @@ report_integration_rbac() {   # one line, and a warning when OL-Integration's im
   oli=$(image_version "${IMAGE_OL_INTEGRATION:-}")
   if [[ -n "$oli" && "$(rbac_of_version "$oli")" != "$rbac" ]]; then
     warn "IMAGE_OL_INTEGRATION ${IMAGE_OL_INTEGRATION##*/} expects RBAC $(rbac_of_version "$oli"), but the Hub uses $rbac: use a Hub and an OL-Integration of the same release (both 4.0.3 or earlier, or both 4.0.4 or later)"
+  fi
+  if [[ "$(coreiq_rbac)" != "$rbac" ]] && { in_list ol-coreiq "${SELECTED_APPS[@]:-}" || in_list ol-coreiq "${INSTALLED_APPS[@]:-}"; }; then
+    warn "IMAGE_HUB ${IMAGE_HUB##*/} has no x.y.z version, so CoreIQ stays standalone and hub-only RBAC gets no CoreIQ resource types: set OL_INTEGRATION_RBAC=hub to turn it on"
   fi
 }
