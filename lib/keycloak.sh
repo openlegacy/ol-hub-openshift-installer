@@ -122,10 +122,12 @@ END \$\$;" >/dev/null
 # answers 401 while the token itself looks valid. The realm file declares it for new installs; this adds it
 # to realms imported before. (Ported from ol-hub ops/openshift-installer, HUB-139.)
 hub_client_admin_api_scope() {
-  local hcid sid
+  local hcid sid out
   hcid=$(kc_exec '$K get clients -r ol-hub -q clientId=hub-client --fields id' | jq -r '.[0].id // empty')
   [[ -n "$hcid" ]] || die "client hub-client not found in realm ol-hub"
-  sid=$(kc_exec '$K get client-scopes -r ol-hub --fields id,name' | jq -r '.[] | select(.name=="kc-admin-api") | .id' | head -1)
+  out=$(kc_exec '$K get client-scopes -r ol-hub --fields id,name') \
+    || die "could not list the client scopes of realm ol-hub"
+  sid=$(jq -r '.[] | select(.name=="kc-admin-api") | .id' <<<"$out" | head -1)
   if [[ -z "$sid" ]]; then
     info "hub-client: this Keycloak has no kc-admin-api scope, so none is needed"
     return
@@ -134,6 +136,7 @@ hub_client_admin_api_scope() {
     info "hub-client: already carries the kc-admin-api scope"
     return
   fi
+  [[ "$sid" =~ ^[0-9a-fA-F-]{36}$ ]] || die "unexpected client scope id for kc-admin-api"
   kc_exec "\$K update clients/$hcid/default-client-scopes/$sid -r ol-hub" >/dev/null \
     || die "could not give hub-client the kc-admin-api scope, without which every Keycloak admin call the Hub makes answers 401"
   ok "hub-client: kc-admin-api scope assigned"
