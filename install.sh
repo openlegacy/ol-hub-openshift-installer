@@ -83,11 +83,13 @@ preflight() {
 
 write_global_values() {
   mkdir -p "$GEN"
+  report_integration_rbac
   local hosts='{}' a
   for a in "${!APP_HOST[@]}"; do hosts=$(jq --arg k "$a" --arg v "${APP_HOST[$a]}" '. + {($k):$v}' <<<"$hosts"); done
   jq -n --arg ns "$NAMESPACE" --arg dom "$APPS_DOMAIN" --arg hub "$HUB_HOST" --arg kc "$KEYCLOAK_HOST" \
     --argjson hosts "$hosts" --arg dbh "$DB_HOST" --arg dbp "$DB_PORT" --arg dbn "$DB_NAME" \
-    --arg sc "$STORAGE_CLASS" --arg ps "$IMAGE_PULL_SECRET" --arg rbac "$OL_INTEGRATION_RBAC" '{global:{
+    --arg sc "$STORAGE_CLASS" --arg ps "$IMAGE_PULL_SECRET" --arg rbac "$(integration_rbac)" \
+    --arg crbac "$(coreiq_rbac)" '{global:{
       namespace:$ns, appsDomain:$dom, hubHost:$hub, keycloakHost:$kc, appHosts:$hosts,
       hubInternal:"http://ol-hub",
       keycloakService:"hub-enterprise-keycloak",
@@ -96,7 +98,7 @@ write_global_values() {
       issuer:("https://"+$kc+"/auth/realms/ol-hub"),
       db:{host:$dbh, port:$dbp, name:$dbn},
       dbSecret:"ol-db", hubSecret:"ol-hub-secrets", keycloakAdminSecret:"ol-keycloak-admin",
-      storageClass:$sc, imagePullSecret:$ps, integrationRbac:$rbac}}' > "$GLOBAL"
+      storageClass:$sc, imagePullSecret:$ps, integrationRbac:$rbac, coreiqRbac:$crbac}}' > "$GLOBAL"
   info "Values: $GLOBAL"
 }
 

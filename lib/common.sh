@@ -146,9 +146,9 @@ load_config() {
   : "${STORAGE_CLASS:=}" "${EXTRA_REDIRECT_URIS:=}" "${IMAGE_PULL_SECRET:=}"
   : "${DB_HOST:=}" "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}" "${DB_PASSWORD:=}"
   : "${IMAGE_PULL_POLICY:=Always}"
-  # Who owns RBAC once OL-Integration is attached (README): legacy = its data_<tenant> (public images up to
-  # 4.0.2), hub = the Hub's auth.tenant_* (both images from after HUB-38: ol-hub #287, ol-integration #6218)
-  : "${OL_INTEGRATION_RBAC:=legacy}"
+  # Who owns RBAC once OL-Integration is attached (README, integration_rbac): auto = from the IMAGE_HUB tag,
+  # legacy = OL-Integration's data_<tenant> (Hub 4.0.3 and earlier), hub = the Hub (Hub 4.0.4 and later)
+  : "${OL_INTEGRATION_RBAC:=auto}"
   : "${MASTER_LICENSE_FILE:=}" "${TENANT_ORGANIZATION:=OpenLegacy}" "${TENANT_CONTACT:=}" "${TENANT_ID:=}" "${HUB_ADMIN_EMAIL=admin@openlegacy.com}"
   CONF_TENANT_ID=$TENANT_ID   # read_tenant() overwrites TENANT_ID with what it finds in the database
   if [[ -n "$MASTER_LICENSE_FILE" ]]; then
@@ -156,7 +156,8 @@ load_config() {
     [[ -f "$MASTER_LICENSE_FILE" ]] || die "MASTER_LICENSE_FILE '$MASTER_LICENSE_FILE' not found"
   fi
   [[ "$TENANT_ORGANIZATION$TENANT_CONTACT" != *'$'* ]] || die "TENANT_ORGANIZATION / TENANT_CONTACT must not contain '\$'"
-  [[ "$OL_INTEGRATION_RBAC" == legacy || "$OL_INTEGRATION_RBAC" == hub ]] || die "OL_INTEGRATION_RBAC must be legacy or hub"
+  [[ "$OL_INTEGRATION_RBAC" == auto || "$OL_INTEGRATION_RBAC" == legacy || "$OL_INTEGRATION_RBAC" == hub ]] ||
+    die "OL_INTEGRATION_RBAC must be auto, legacy (Hub 4.0.3 and earlier) or hub (Hub 4.0.4 and later)"
   # add/remove pass their own app list; it wins over APPS from install.conf
   [[ -n "${APPS_OVERRIDE+x}" ]] && APPS=$APPS_OVERRIDE
 
@@ -196,4 +197,55 @@ derive_hosts() {
   declare -gA APP_HOST=()
   local a
   for a in "${APPS_WITH_ROUTE[@]}"; do APP_HOST[$a]="${a}-${NAMESPACE}.${APPS_DOMAIN}"; done
+}
+
+# ---- who answers RBAC with OL-Integration attached ---------------------------------------------------
+# legacy - Hub 4.0.3 and earlier: OL-Integration's data_<tenant> schemas are the authority; the Hub refuses to start
+#          attached with anything but OL_RBAC_READ_SOURCE / OL_RBAC_WRITE_SOURCE = legacy.
+# hub    - Hub 4.0.4 and later (HUB-38, HUB-138): the Hub is the authority. It refuses to start attached unless both
+#          sources are hub, OL_GROUP_EVENTS_ENABLED=true and OL_RBAC_APP_KEYS binds ol-integration to the key
+#          OL-Integration sends as OL_RBAC_APP_KEY (ensure_integration_app_key). OL-Integration 4.0.5 and later refuse
+#          to start without that key.
+# OL_INTEGRATION_RBAC=auto reads the version from the IMAGE_HUB tag; a tag without x.y.z counts as a current Hub.
+image_version() {   # image_version <image> -> "4 0 4", or nothing
+  local tag=${1##*/}
+  [[ "$tag" == *:* ]] || return 0
+  tag=${tag#*:}
+  [[ "$tag" =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
+  return 0
+}
+rbac_of_version() {   # "4 0 4" -> hub | legacy (empty -> hub)
+  [[ -n "$1" ]] || { echo hub; return; }
+  local a b c; read -r a b c <<<"$1"
+  if (( a > 4 || (a == 4 && (b > 0 || c >= 4)) )); then echo hub; else echo legacy; fi
+}
+integration_rbac() {
+  case "$OL_INTEGRATION_RBAC" in
+    legacy|hub) echo "$OL_INTEGRATION_RBAC" ;;
+    *) rbac_of_version "$(image_version "$IMAGE_HUB")" ;;
+  esac
+}
+# CoreIQ's own posture, stricter on auto: a tag with no x.y.z (latest, a digest, a build hash) leaves CoreIQ
+# standalone instead of counting as a current Hub. A wrong guess for OL-Integration stops the Hub at boot, so it
+# is loud; a wrong guess here only locks CoreIQ admin to the passkey. OL_INTEGRATION_RBAC=hub opts in.
+coreiq_rbac() {
+  local v
+  case "$OL_INTEGRATION_RBAC" in
+    legacy|hub) echo "$OL_INTEGRATION_RBAC"; return 0 ;;
+  esac
+  v=$(image_version "$IMAGE_HUB")
+  if [[ -z "$v" ]]; then echo legacy; else rbac_of_version "$v"; fi
+}
+report_integration_rbac() {   # one line, and a warning when OL-Integration's image is from the other side of 4.0.4
+  local rbac oli how
+  rbac=$(integration_rbac)
+  if [[ "$OL_INTEGRATION_RBAC" == auto ]]; then how="from IMAGE_HUB ${IMAGE_HUB##*/}"; else how="OL_INTEGRATION_RBAC"; fi
+  info "OL-Integration RBAC: $rbac ($how)"
+  oli=$(image_version "${IMAGE_OL_INTEGRATION:-}")
+  if [[ -n "$oli" && "$(rbac_of_version "$oli")" != "$rbac" ]]; then
+    warn "IMAGE_OL_INTEGRATION ${IMAGE_OL_INTEGRATION##*/} expects RBAC $(rbac_of_version "$oli"), but the Hub uses $rbac: use a Hub and an OL-Integration of the same release (both 4.0.3 or earlier, or both 4.0.4 or later)"
+  fi
+  if [[ "$(coreiq_rbac)" != "$rbac" ]] && { in_list ol-coreiq "${SELECTED_APPS[@]:-}" || in_list ol-coreiq "${INSTALLED_APPS[@]:-}"; }; then
+    warn "IMAGE_HUB ${IMAGE_HUB##*/} has no x.y.z version, so CoreIQ stays standalone and hub-only RBAC gets no CoreIQ resource types: set OL_INTEGRATION_RBAC=hub to turn it on"
+  fi
 }

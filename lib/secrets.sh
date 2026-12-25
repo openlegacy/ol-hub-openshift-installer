@@ -81,6 +81,7 @@ ensure_all_secrets() {
   # Hub secrets; KEYCLOAK_MANAGEMENT_CLIENT_SECRET is also the realm's hub-client secret
   ensure_secret ol-hub-secrets OL_HUB_ENCRYPT_SECRET=@alnum:32 OL_HUB_PK_API_KEY_SIGN=@pksign \
     OL_INTERNAL_SERVICE_SECRET=@hex:32 KEYCLOAK_MANAGEMENT_CLIENT_SECRET=@alnum:32
+  [[ "$(integration_rbac)" == hub ]] && ensure_integration_app_key
   ensure_secret ol-hub-admin-user username="$HUB_ADMIN_USER" password=@alnum:20
   if [[ "$(secret_value ol-hub-admin-user username)" != "$HUB_ADMIN_USER" ]]; then   # installs made before the fixed admin
     oc -n "$NAMESPACE" patch secret ol-hub-admin-user --type=merge -p "{\"stringData\":{\"username\":\"$HUB_ADMIN_USER\"}}" >/dev/null
@@ -91,7 +92,8 @@ ensure_all_secrets() {
     case $a in
       ol-code)      ensure_secret ol-code-secrets OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-terminal)  ensure_secret ol-terminal-secrets OL_ADMIN=admin OL_PASSWORD=@alnum:24 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
-      ol-coreiq)    ensure_secret coreiq-secrets CREDENTIAL_ENCRYPTION_KEY=@hex:32 ADMIN_PASSKEY=@alnum:32 OL_ADMIN=admin OL_PASSWORD=@alnum:24 ;;
+      ol-coreiq)    ensure_secret coreiq-secrets CREDENTIAL_ENCRYPTION_KEY=@hex:32 ADMIN_PASSKEY=@alnum:32 OL_ADMIN=admin OL_PASSWORD=@alnum:24
+                    if [[ "$(coreiq_rbac)" == hub ]]; then ensure_coreiq_app_key; fi ;;
       ol-atomiq)    ensure_secret atomiq-secrets ADMIN_PASSKEY=@alnum:32 SETTINGS_ENCRYPTION_KEY=@hex:32 CREDENTIAL_ENCRYPTION_KEY=@hex:32 ;;
       ol-dataiq)    ensure_secret dataiq-secrets db-encryption-secret=@b64url:32; repair_dataiq_key ;;
       ol-dataiq-batch) ensure_secret dataiq-batch-secrets api-key=@hex:24 ;;
@@ -117,4 +119,54 @@ set_app_secret() {
   rm -rf "$tmp"; : "$kv"
   ok "secret/$name: $key set"
   oc -n "$NAMESPACE" rollout restart "deploy/$app" >/dev/null 2>&1 && info "restarted deploy/$app"
+}
+
+# Hub 4.0.4 and later (integration_rbac = hub): the Hub refuses OL-Integration's grant writes, and refuses to start
+# attached, unless OL_RBAC_APP_KEYS binds ol-integration to the key OL-Integration sends as OL_RBAC_APP_KEY. Both live
+# in ol-hub-secrets; generated once, and an operator's own OL_RBAC_APP_KEYS is kept.
+ensure_integration_app_key() {
+  local had keys
+  had=$(secret_value ol-hub-secrets OL_INTEGRATION_RBAC_APP_KEY)
+  ensure_secret ol-hub-secrets "OL_INTEGRATION_RBAC_APP_KEY=oli-$(gen_hex 24)"
+  keys=$(secret_value ol-hub-secrets OL_RBAC_APP_KEYS)
+  if [[ -z "$keys" ]]; then
+    ensure_secret ol-hub-secrets "OL_RBAC_APP_KEYS=ol-integration=$(secret_value ol-hub-secrets OL_INTEGRATION_RBAC_APP_KEY)"
+  elif [[ ",$keys," != *,ol-integration=* ]]; then
+    warn "OL_RBAC_APP_KEYS in ol-hub-secrets does not bind ol-integration: the Hub refuses to start attached until it does"
+  fi
+  # A running OL-Integration reads its key only at start
+  if [[ -z "$had" ]] && oc -n "$NAMESPACE" get deploy ol-integration >/dev/null 2>&1; then
+    oc -n "$NAMESPACE" rollout restart deploy/ol-integration >/dev/null && info "restarted deploy/ol-integration to pick up its RBAC app key"
+  fi
+}
+
+# At hub posture CoreIQ registers its resource types over the Hub's internal port, which the Hub takes only while
+# OL_RBAC_APP_KEYS binds coreiq to the key CoreIQ sends as OL_RBAC_APP_KEY.
+ensure_coreiq_app_key() {
+  local had key keys tmp d
+  had=$(secret_value ol-hub-secrets OL_COREIQ_RBAC_APP_KEY)
+  ensure_secret ol-hub-secrets "OL_COREIQ_RBAC_APP_KEY=coreiq-$(gen_hex 24)"
+  key=$(secret_value ol-hub-secrets OL_COREIQ_RBAC_APP_KEY)
+  keys=$(secret_value ol-hub-secrets OL_RBAC_APP_KEYS)
+  if [[ -z "$keys" ]]; then
+    ensure_secret ol-hub-secrets "OL_RBAC_APP_KEYS=coreiq=$key"
+  elif [[ ",$keys," != *,coreiq=* ]]; then
+    tmp=$(mktemp -d); chmod 700 "$tmp"
+    printf '%s,coreiq=%s' "$keys" "$key" > "$tmp/v"
+    jq -n --rawfile v "$tmp/v" '{data:{OL_RBAC_APP_KEYS:($v|@base64)}}' > "$tmp/p.json"
+    oc -n "$NAMESPACE" patch secret ol-hub-secrets --type=merge --patch-file "$tmp/p.json" >/dev/null
+    rm -rf "$tmp"
+    ok "secret/ol-hub-secrets: OL_RBAC_APP_KEYS now binds coreiq"
+    if oc -n "$NAMESPACE" get deploy ol-hub >/dev/null 2>&1; then   # the Hub reads the list only at start
+      oc -n "$NAMESPACE" rollout restart deploy/ol-hub >/dev/null && info "restarted deploy/ol-hub"
+    fi
+  fi
+  if [[ -z "$had" ]]; then   # a running CoreIQ reads its key only at start
+    for d in ol-coreiq "$(app_obj ol-coreiq)"; do   # an app not upgraded since the ol- prefix keeps its old name
+      if oc -n "$NAMESPACE" get deploy "$d" >/dev/null 2>&1; then
+        oc -n "$NAMESPACE" rollout restart "deploy/$d" >/dev/null && info "restarted deploy/$d to pick up its RBAC app key"
+        break
+      fi
+    done
+  fi
 }

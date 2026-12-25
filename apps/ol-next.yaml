@@ -26,6 +26,10 @@ env:
   OL_HUB_PLATFORM_URL: "https://{{ .Values.global.hubHost }}"
   OL_HUB_BACKEND_DOMAIN: "https://{{ .Values.global.hubHost }}/backend"
   OL_HUB_AUTH_SERVICE_URL: "https://{{ .Values.global.hubHost }}/auth-service"
+  # Tenant-role lookups (who is admin) stay in the cluster: auth-service when the Hub answers RBAC, else OL-Integration
+  # (as ol-coreiq). From 1.12 OL Next otherwise derives them from OL_HUB_AUTH_SERVICE_URL above, the public address,
+  # which a pod may not reach or trust (private CA): every lookup would fail and every admin action be refused.
+  OL_TENANT_ROLES_BASE_URL: '{{ .Values.global.hubInternal }}/{{ if eq .Values.global.integrationRbac "hub" }}auth-service{{ else }}backend{{ end }}'
   OL_HUB_BACKOFFICE_URL: "https://{{ .Values.global.hubHost }}/backoffice"
   OL_HUB_RUNTIME_SERVICE_URL: "https://{{ .Values.global.hubHost }}/runtime"
   OL_DB_URL: "jdbc:postgresql://{{ .Values.global.db.host }}:{{ .Values.global.db.port }}/{{ .Values.global.db.name }}"

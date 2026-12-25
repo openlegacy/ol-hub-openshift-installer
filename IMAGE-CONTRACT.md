@@ -79,8 +79,10 @@ app from the Hub shell in a browser.
   `OL_HUB_PK_API_KEY_SIGN` (`{base64}` + base64 of a PKCS#8 RSA-2048 PEM; the Hub decodes base64url —
   `JwtApiKeyProvider.kt`), `OL_INTERNAL_SERVICE_SECRET` (+ `_ENFORCED=true`), `KEYCLOAK_MANAGEMENT_CLIENT_SECRET`
   (= realm client `hub-client`).
-- RBAC: `OL_RBAC_READ_SOURCE`/`WRITE_SOURCE` = `hub` without OL-Integration, `legacy` with it (the Hub refuses to
-  boot attached unless `legacy` + enforced internal secret — `HubOnlyBoot.kt`).
+- RBAC: `OL_RBAC_READ_SOURCE`/`WRITE_SOURCE` = `hub` without OL-Integration. With it: `legacy` for Hub 4.0.3 and
+  earlier; `hub` for Hub 4.0.4 and later, plus `OL_GROUP_EVENTS_ENABLED=true` and `OL_RBAC_APP_KEYS` binding
+  `ol-integration` (the Hub refuses to boot attached otherwise, and needs the enforced internal secret either way —
+  `HubOnlyBoot.kt`). `OL_INTEGRATION_RBAC` picks it (README).
 - Licence activation route used by the installer: `PUT /backoffice/api/v1/tenants/<id>/license`
   `{"license":"<JWT>"}`, admin only (`HubOnlyRouter.kt`). Keep it.
 - `/config` must advertise every `*_URL` switch the installer sets (`OL_TERMIQ_URL`, `DATAIQ_URL`, `APPIQ_URL`,

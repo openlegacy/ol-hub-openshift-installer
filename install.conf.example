@@ -47,3 +47,14 @@ DB_PASSWORD=
 IMAGE_PULL_SECRET=
 
 # Image overrides, e.g. IMAGE_OL_INTEGRATION=..., see images.conf
+
+# --- OL-Integration RBAC ---------------------------------------------------------------------------------
+# Who answers RBAC (roles, groups, grants) with OL-Integration installed. It depends on the Hub version:
+#   Hub 4.0.3 and earlier: legacy - OL-Integration's own schemas are the authority.
+#   Hub 4.0.4 and later:   hub    - the Hub is the authority; the installer also sets OL_GROUP_EVENTS_ENABLED=true and
+#                                   generates OL-Integration's RBAC app key in ol-hub-secrets.
+# auto (the default) reads the version from IMAGE_HUB. Use a Hub and an OL-Integration of the same release.
+# Set legacy or hub only if the IMAGE_HUB tag has no version or OpenLegacy support asks you to. See the README.
+# hub also turns on CoreIQ's Hub RBAC (binds coreiq=<key> in OL_RBAC_APP_KEYS): /api/admin/* then needs coreiq:admin.
+# On auto, CoreIQ is held back unless the IMAGE_HUB tag carries an x.y.z; set hub to turn it on for latest/digest tags.
+OL_INTEGRATION_RBAC=auto
