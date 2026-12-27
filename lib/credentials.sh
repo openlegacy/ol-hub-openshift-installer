@@ -7,7 +7,7 @@
 # The secrets in the namespace stay the source of every password; the file is a copy to keep somewhere safe.
 
 CRED_FILE="$ROOT/ol-hub-credentials.enc"
-CRED_HEADER="OpenLegacy Hub - credentials"
+CRED_HEADER="OL-Hub - credentials"
 ENC_ARGS=(-aes-256-cbc -pbkdf2 -iter 200000 -a)
 CRED_KINDS=(hub keycloak coreiq atomiq api database)
 
@@ -16,7 +16,7 @@ cred_block() {   # cred_block <hub|keycloak|coreiq|atomiq|api|database>
   local pw
   case $1 in
     hub)
-      echo "OpenLegacy Hub - sign in here. Every app in the Hub uses this same sign-in."
+      echo "OL-Hub - sign in here. Every app in OL-Hub uses this same sign-in."
       echo "    address   https://$HUB_HOST"
       pw=$(secret_value ol-hub-admin-user password)
       if [[ "$LEGACY" != no || -z "$pw" ]]; then echo "    user      the users and passwords you had before the upgrade"
@@ -37,12 +37,12 @@ cred_block() {   # cred_block <hub|keycloak|coreiq|atomiq|api|database>
       esac ;;
     coreiq)
       in_list ol-coreiq "${SELECTED_APPS[@]}" || return 0
-      echo "CoreIQ admin panel - sign in to the Hub first; the panel asks for this passkey."
+      echo "CoreIQ admin panel - sign in to OL-Hub first; the panel asks for this passkey."
       echo "    address   https://$HUB_HOST/ol-coreiq/admin"
       echo "    passkey   $(secret_value coreiq-secrets ADMIN_PASSKEY)" ;;
     atomiq)
       in_list ol-atomiq "${SELECTED_APPS[@]}" || return 0
-      echo "AtomIQ admin passkey - for AtomIQ's admin functions (sign in to the Hub first)."
+      echo "AtomIQ admin passkey - for AtomIQ's admin functions (sign in to OL-Hub first)."
       echo "    address   https://$HUB_HOST/ol-atomiq"
       echo "    passkey   $(secret_value atomiq-secrets ADMIN_PASSKEY)" ;;
     api)
@@ -66,7 +66,7 @@ cred_block() {   # cred_block <hub|keycloak|coreiq|atomiq|api|database>
 }
 cred_label() {
   case $1 in
-    hub)      echo "OpenLegacy Hub - sign in here (all apps use this sign-in)" ;;
+    hub)      echo "OL-Hub - sign in here (all apps use this sign-in)" ;;
     keycloak) echo "Keycloak admin console (administrators)" ;;
     coreiq)   echo "CoreIQ admin panel passkey" ;;
     atomiq)   echo "AtomIQ admin passkey" ;;
@@ -111,7 +111,7 @@ open_cred_file() {
   ask_secret pw "  Password of $(basename "$CRED_FILE"): "
   plain=$(OLHUB_FILE_PW=$pw openssl enc -d "${ENC_ARGS[@]}" -pass env:OLHUB_FILE_PW -in "$CRED_FILE" 2>/dev/null | tr -d '\000' || true)
   case $plain in
-    "$CRED_HEADER"*) echo; printf '%s\n' "$plain" | sed 's/^/  /' ;;
+    "$CRED_HEADER"*|"OpenLegacy Hub - credentials"*) echo; printf '%s\n' "$plain" | sed 's/^/  /' ;;
     *) warn "Wrong password (or the file is damaged)." ;;
   esac
 }
@@ -120,7 +120,7 @@ open_cred_file() {
 credentials_menu() {
   local keys=() k i choice n
   if ! interactive; then
-    info "Hub:       https://$HUB_HOST"
+    info "OL-Hub:    https://$HUB_HOST"
     info "Keycloak:  $KC_PUBLIC/admin"
     info "Passwords are shown only in a terminal: ./install.sh credentials. They are in the secrets of namespace $NAMESPACE"
     return 0

@@ -59,7 +59,7 @@ menu_ask_file() {   # menu_ask_file "<question>" "<default>" -> MENU_FILE
 do_menu() {
   local installed running logged_in choice key i line1 line2
   trap 'echo' INT     # Ctrl+C stops what runs (e.g. watching the logs), not the menu
-  set_title "OpenLegacy Hub on OpenShift"
+  set_title "OL-Hub on OpenShift"
   tools_present
   while :; do
     load_config
@@ -88,12 +88,12 @@ do_menu() {
     MENU_KEYS=(); MENU_LABELS=()
     if [[ "$LEGACY" == pending ]]; then menu_add install "Upgrade to $(image_tag "$IMAGE_HUB") (shows the plan first)"
     elif [[ "$installed" == false ]]; then
-      menu_add install  "Install OpenLegacy Hub"
+      menu_add install  "Install OL-Hub"
       menu_add images   "List the images (for a cluster without internet)"
     else
       menu_add status   "Status - is everything running?"
       menu_add creds    "Passwords and addresses"
-      menu_add open     "Open the Hub in the browser"
+      menu_add open     "Open OL-Hub in the browser"
       menu_add add      "Add apps"
       menu_add remove   "Remove apps"
       if [[ "$running" == true ]]; then menu_add stop "Stop everything"; else menu_add start "Start everything"; fi

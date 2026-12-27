@@ -100,7 +100,7 @@ db_check_external() {
   fi
   IFS='|' read -r ver create ssl public trgm <<<"$(tail -1 <<<"$out")"
   [[ "$create$public" == t*t* ]] ||
-    die "database user '$DB_USER' may not create everything the Hub needs in '$DB_NAME'. As the database administrator run:  ALTER DATABASE \"$DB_NAME\" OWNER TO \"$DB_USER\";"
+    die "database user '$DB_USER' may not create everything OL-Hub needs in '$DB_NAME'. As the database administrator run:  ALTER DATABASE \"$DB_NAME\" OWNER TO \"$DB_USER\";"
   [[ "$trgm" == t* ]] || die "the PostgreSQL server has no extension pg_trgm, which OL-Integration needs: install the server's contrib package (postgresql-contrib)"
   ok "external database answers: PostgreSQL $((ver / 10000)), $([[ "$ssl" == t* ]] && echo "encrypted" || echo "not encrypted"), user '$DB_USER' has the rights it needs"
   [[ "$DB_SSL" != true ]] || db_check_certificate
@@ -108,7 +108,7 @@ db_check_external() {
     out=$(oc -n "$NAMESPACE" exec "$PSQL_POD" -- pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
     (( ver / 10000 <= ${out:-99} )) || die "your PostgreSQL $((ver / 10000)) is newer than the tools that make the backup ($out). Set IMAGE_POSTGRES to a PostgreSQL $((ver / 10000)) image, or make your own backup and set UPGRADE_BACKUP=false"
   fi
-  (( ver / 10000 >= 14 )) || die "PostgreSQL $((ver / 10000)) is too old: 14 is the oldest that Keycloak and the Hub run on. Upgrade the database first"
+  (( ver / 10000 >= 14 )) || die "PostgreSQL $((ver / 10000)) is too old: 14 is the oldest that Keycloak and OL-Hub run on. Upgrade the database first"
   (( ver / 10000 >= 17 )) || warn "OpenLegacy is tested with PostgreSQL 17; this is $((ver / 10000))"
 }
 
@@ -156,7 +156,7 @@ db_certificate_problem() {   # after db_certificate_state: one line, or nothing
   case $CERT_STATE in
     expired)  echo "the database's certificate has expired (issued by: $CERT_ISSUER)" ;;
     wrong-ca) echo "the database's certificate (issued by: $CERT_ISSUER) does not belong to the CA certificate in use. Set DB_SSL_CA_FILE=<file.pem> in $conf and run ./install.sh install" ;;
-    private)  echo "the database's certificate is not from a public authority (issued by: $CERT_ISSUER). The Hub needs its CA certificate: set DB_SSL_CA_FILE=<file.pem> in $conf and run ./install.sh install" ;;
+    private)  echo "the database's certificate is not from a public authority (issued by: $CERT_ISSUER). OL-Hub needs its CA certificate: set DB_SSL_CA_FILE=<file.pem> in $conf and run ./install.sh install" ;;
   esac
 }
 db_check_certificate() {
@@ -164,6 +164,6 @@ db_check_certificate() {
   [[ -z "$why" ]] || die "$why"
   case $CERT_STATE in
     ok)      ok "the database's certificate is trusted" ;;
-    unknown) warn "this computer does not know the authority of the database's certificate (issued by: $CERT_ISSUER). If the APIs of the Hub answer \"SSL handshake failed\" later: DB_SSL_CA_FILE in $(basename "$CONF_FILE")" ;;
+    unknown) warn "this computer does not know the authority of the database's certificate (issued by: $CERT_ISSUER). If the APIs of OL-Hub answer \"SSL handshake failed\" later: DB_SSL_CA_FILE in $(basename "$CONF_FILE")" ;;
   esac
 }

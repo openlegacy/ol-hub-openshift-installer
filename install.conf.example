@@ -1,19 +1,19 @@
-# OpenLegacy Hub on OpenShift - settings.
+# OL-Hub on OpenShift - settings.
 # ./install.sh asks a few questions the first time and writes install.conf by itself. To prepare it by hand (for
 # scripts: ./install.sh -y), copy this file to install.conf. Everything not set here is derived from the cluster or
 # generated.
 
-# Namespace (created if missing). To upgrade OpenLegacy Hub 3.x: the namespace it runs in; everything else about
+# Namespace (created if missing). To upgrade OL-Hub 3.x: the namespace it runs in; everything else about
 # that install (addresses, database, Keycloak) is read from the cluster.
 NAMESPACE=ol-hub
 
-# Optional apps to install, space separated. The Hub, PostgreSQL and Keycloak are always installed.
+# Optional apps to install, space separated. OL-Hub, PostgreSQL and Keycloak are always installed.
 # Available: ol-integration ol-termiq ol-dataiq ol-dataiq-batch ol-appiq ol-next ol-spec ol-code ol-terminal ol-coreiq ol-atomiq
 # (the old names termiq, dataiq, dataiq-batch, appiq, coreiq, atomiq are still accepted)
 # Apps that another app needs are added automatically (ol-termiq/ol-dataiq/ol-appiq -> ol-integration, ol-dataiq <-> ol-dataiq-batch).
 APPS="ol-integration"
 
-# The master-licence key from OpenLegacy (a .jwt file). Empty: give it later in the Hub, or with
+# The master-licence key from OpenLegacy (a .jwt file). Empty: give it later in OL-Hub, or with
 # ./install.sh activate-license <file>. The apps work only with a licence.
 MASTER_LICENSE_FILE=
 # Your company name (it names the tenant)
@@ -23,7 +23,7 @@ TENANT_CONTACT=
 # E-mail of the administrator ol-hub (empty = none)
 HUB_ADMIN_EMAIL=admin@openlegacy.com
 # Tenant id (default: 4a6bfc5d-3bae-45a3-99b9-d1e255875adb, the built-in tenant whose administrator
-# - Keycloak user ol-hub - the Hub and OL-Integration know)
+# - Keycloak user ol-hub - OL-Hub and OL-Integration know)
 TENANT_ID=
 
 # --- Your own PostgreSQL instead of the one in the namespace -----------------------------------------------------
@@ -41,7 +41,7 @@ DB_SSL=false
 DB_SSL_CA_FILE=
 
 # --- Your own Keycloak instead of the one in the namespace -------------------------------------------------------
-# Its address up to and including /auth, e.g. https://sso.example.com/auth. The Hub always calls Keycloak under /auth
+# Its address up to and including /auth, e.g. https://sso.example.com/auth. OL-Hub always calls Keycloak under /auth
 # (Keycloak setting KC_HTTP_RELATIVE_PATH=/auth, or a proxy that publishes it there).
 # The installer never changes your Keycloak: it writes a realm file for you to import, and checks the settings.
 KEYCLOAK_URL=
@@ -67,10 +67,10 @@ KEYCLOAK_HOST=
 STORAGE_CLASS=
 # CPU limit per container (empty: none, or 1 when a quota of the namespace demands a limit)
 CPU_LIMIT=
-# Network policies that let the parts of the Hub reach each other: auto (where the namespace blocks traffic by default),
+# Network policies that let the parts of OL-Hub reach each other: auto (where the namespace blocks traffic by default),
 # true or false
 NETWORK_POLICIES=auto
-# Extra sign-in addresses (hub-spa redirect URIs), space separated (the Hub and app addresses are added automatically)
+# Extra sign-in addresses (hub-spa redirect URIs), space separated (OL-Hub and app addresses are added automatically)
 EXTRA_REDIRECT_URIS=
 
 # --- Images (images.conf) ----------------------------------------------------------------------------------------
@@ -81,12 +81,12 @@ IMAGE_PULL_SECRET=
 # One image: IMAGE_OL_INTEGRATION=..., see images.conf
 
 # --- OL-Integration RBAC -----------------------------------------------------------------------------------------
-# Who answers RBAC (roles, groups, grants) with OL-Integration installed. It depends on the Hub version:
-#   Hub 4.0.3 and earlier: legacy - OL-Integration's own schemas are the authority.
-#   Hub 4.0.4 and later:   hub    - the Hub is the authority; the installer also sets OL_GROUP_EVENTS_ENABLED=true and
+# Who answers RBAC (roles, groups, grants) with OL-Integration installed. It depends on the OL-Hub version:
+#   OL-Hub 4.0.3 and earlier: legacy - OL-Integration's own schemas are the authority.
+#   OL-Hub 4.0.4 and later:   hub    - OL-Hub is the authority; the installer also sets OL_GROUP_EVENTS_ENABLED=true and
 #                                   generates OL-Integration's RBAC app key in ol-hub-secrets.
-# auto (the default) reads the version from IMAGE_HUB. Use a Hub and an OL-Integration of the same release.
+# auto (the default) reads the version from IMAGE_HUB. Use an OL-Hub and an OL-Integration of the same release.
 # Set legacy or hub only if the IMAGE_HUB tag has no version or OpenLegacy support asks you to. See the README.
-# hub also turns on CoreIQ's Hub RBAC (binds coreiq=<key> in OL_RBAC_APP_KEYS): /api/admin/* then needs coreiq:admin.
+# hub also turns on CoreIQ's OL-Hub RBAC (binds coreiq=<key> in OL_RBAC_APP_KEYS): /api/admin/* then needs coreiq:admin.
 # On auto, CoreIQ is held back unless the IMAGE_HUB tag carries an x.y.z; set hub to turn it on for latest/digest tags.
 OL_INTEGRATION_RBAC=auto

@@ -31,7 +31,7 @@ check_license() {   # check_license <file>
   done
   LIC_ID=$(jq -r .masterLicenseId <<<"$payload"); LIC_EXP=$(jq -r .expirationDate <<<"$payload"); LIC_GRACE=$(jq -r .gracePeriodDays <<<"$payload")
   if [[ "$(jq -rn --arg e "$LIC_EXP" --argjson g "$LIC_GRACE" '(($e|sub("\\.[0-9]+";"")|fromdateiso8601) + $g*86400) < now' 2>/dev/null)" == true ]]; then
-    LIC_ERR="The licence expired on ${LIC_EXP%%T*} and its $LIC_GRACE-day grace period is over: the Hub refuses it. Ask OpenLegacy for a new one"; return 1
+    LIC_ERR="The licence expired on ${LIC_EXP%%T*} and its $LIC_GRACE-day grace period is over: OL-Hub refuses it. Ask OpenLegacy for a new one"; return 1
   fi
   return 0
 }
@@ -61,7 +61,7 @@ ask_license() {
   fi
   echo "     The .jwt file you received from OpenLegacy. Easiest: copy it into this"
   echo "     folder first. You can also type its full path."
-  echo "     No file yet? Press Enter: you can give the licence later, in the Hub or with"
+  echo "     No file yet? Press Enter: you can give the licence later, in OL-Hub or with"
   echo "     ./install.sh activate-license <file>. The apps work only with a licence."
   echo
   while :; do
@@ -123,7 +123,7 @@ activate_license() {
   if [[ -z "$MASTER_LICENSE_FILE" ]]; then
     row=$(tenant_license)
     if [[ -n "$row" && "${row%%|*}" != none ]]; then ok "the tenant has a licence, valid until ${row#*|}"
-    else warn "the tenant has no licence yet: activate one in the Hub (it asks for it after sign-in), or run ./install.sh activate-license <file>"; fi
+    else warn "the tenant has no licence yet: activate one in OL-Hub (it asks for it after sign-in), or run ./install.sh activate-license <file>"; fi
     return 0
   fi
   read_license
@@ -163,7 +163,7 @@ activate_license() {
       "https://${HUB_HOST}/backoffice/api/v1/tenants/${tid}/license")
     [[ "$code" == 2* ]] && break
     [[ "$code" == 503 || "$code" == 000 ]] || break   # 4xx: refused for good
-    info "  Hub answered $code - retrying in 10s ($i/6)"; sleep 10
+    info "  OL-Hub answered $code - retrying in 10s ($i/6)"; sleep 10
   done
   unset tok
   if [[ "$code" != 2* ]]; then
@@ -173,7 +173,7 @@ activate_license() {
   rm -f "$body"
 
   row=$(tenant_license)
-  [[ "${row%%|*}" == "$LIC_ID" ]] || die "the Hub accepted the licence but tenant $tid is linked to '${row%%|*}'"
+  [[ "${row%%|*}" == "$LIC_ID" ]] || die "OL-Hub accepted the licence but tenant $tid is linked to '${row%%|*}'"
   ok "licence $LIC_ID is active, valid until ${row#*|}"
 }
 

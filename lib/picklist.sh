@@ -51,7 +51,7 @@ pick_set() {   # pick_set <app> on|off
 pick_count_line() {   # -> PICK_COUNT
   local -a n; read -ra n <<<"$PICKED"
   case ${#n[@]} in
-    0) if [[ "$PICK_VERB" == installed ]]; then PICK_COUNT="No apps marked: only the Hub will be installed"
+    0) if [[ "$PICK_VERB" == installed ]]; then PICK_COUNT="No apps marked: only OL-Hub will be installed"
        else PICK_COUNT="No apps marked: nothing will be $PICK_VERB"; fi ;;
     1) PICK_COUNT="1 app will be $PICK_VERB" ;;
     *) PICK_COUNT="${#n[@]} apps will be $PICK_VERB" ;;

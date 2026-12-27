@@ -126,7 +126,7 @@ check_images() {   # check_images <image>...
     sleep 2
   done
   oc -n "$NAMESPACE" delete pod "$pod" --wait=false --ignore-not-found >/dev/null 2>&1 || true
-  [[ -z "$bad" ]] || die "the cluster cannot get this image: $(cut -c1-400 <<<"$bad"). Check IMAGE_REGISTRY, IMAGE_PULL_SECRET and the image in images.conf, or leave that app out. $([[ "$LEGACY" == pending ]] && echo "The old Hub was not touched" || echo "Nothing was installed")"
+  [[ -z "$bad" ]] || die "the cluster cannot get this image: $(cut -c1-400 <<<"$bad"). Check IMAGE_REGISTRY, IMAGE_PULL_SECRET and the image in images.conf, or leave that app out. $([[ "$LEGACY" == pending ]] && echo "The old OL-Hub was not touched" || echo "Nothing was installed")"
   if [[ "$phase" == Succeeded ]]; then ok "the cluster can get the ${#imgs[@]} new image(s)"
   else warn "the images could not be checked beforehand (${phase:-no pod})"; fi
 }
@@ -170,7 +170,7 @@ quota_left_mb() {   # quota_left_mb requests.memory|limits.memory -> what the ti
   done < <(jq -r --arg k "$1" '.quotas[] | select(.hard[$k] != null) | .hard[$k] + " " + (.used[$k] // "0")' <<<"$RULES_JSON")
   printf '%s' "$min"
 }
-hub_needs_recreate() {   # no room in the quota for a second Hub while the new one starts: stop the old one first
+hub_needs_recreate() {   # no room in the quota for a second OL-Hub while the new one starts: stop the old one first
   RULES_JSON=""      # what is used changes during the install
   local r l; r=$(quota_left_mb requests.memory); l=$(quota_left_mb limits.memory)
   { [[ -n "$r" ]] && (( r < 1024 )); } || { [[ -n "$l" ]] && (( l < 3072 )); }
@@ -212,7 +212,7 @@ check_cluster_rules() {
   if [[ -n "$errs" ]]; then
     echo; while IFS= read -r line; do echo "  - ${line:0:420}" >&2; done <<<"$errs"
     rm -rf "$dir"
-    die "the rules of the cluster do not allow the objects above in namespace $NAMESPACE. Show this list to your cluster administrator (what the Hub needs: README.md > For the cluster administrator). Nothing was installed"
+    die "the rules of the cluster do not allow the objects above in namespace $NAMESPACE. Show this list to your cluster administrator (what OL-Hub needs: README.md > For the cluster administrator). Nothing was installed"
   fi
   # the sum of everything that is not there yet against the quotas
   namespace_rules
@@ -273,10 +273,10 @@ network_policies() {
           {namespaceSelector:{matchLabels:{"policy-group.network.openshift.io/ingress":""}}},
           {namespaceSelector:{matchLabels:{"policy-group.network.openshift.io/host-network":""}}}]}]}}]}' > "$GEN/network-policies.json"
   out=$(oc -n "$NAMESPACE" apply -f "$GEN/network-policies.json" 2>&1) ||
-    die "the namespace blocks network traffic, and your user may not add the rules the Hub needs. Ask your cluster administrator to apply generated/network-policies.json, then set NETWORK_POLICIES=false and run again. (${out:0:200})"
+    die "the namespace blocks network traffic, and your user may not add the rules OL-Hub needs. Ask your cluster administrator to apply generated/network-policies.json, then set NETWORK_POLICIES=false and run again. (${out:0:200})"
   [[ "$egress" != true || ( "$BUNDLED_DB" == true && "$KC_MODE" != external ) ]] ||
     warn "outgoing traffic is blocked in $NAMESPACE: your administrator must open it to your own database / Keycloak"
-  ok "network policies: the parts of the Hub reach each other, and the router reaches them"
+  ok "network policies: the parts of OL-Hub reach each other, and the router reaches them"
 }
 
 check_storage_class() {

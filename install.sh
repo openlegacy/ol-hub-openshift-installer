@@ -24,7 +24,7 @@ done; unset __f
 
 show_help() {
   cat <<TXT
-${C_BOLD}OpenLegacy Hub on OpenShift${C_RESET} - install and run OpenLegacy Hub in one namespace of a cluster.
+${C_BOLD}OL-Hub on OpenShift${C_RESET} - install and run OL-Hub in one namespace of a cluster.
 
 ${C_BOLD}Usage:${C_RESET}  ./install.sh [command] [options]        (first log in: oc login <cluster>)
 
@@ -34,7 +34,7 @@ ${C_BOLD}Start here${C_RESET}
 ${C_BOLD}Install${C_RESET}
   install             Install. Run again to apply changed settings, upgrade or repair.
                       The first time it asks a few questions and saves the answers in install.conf.
-                      In a namespace with OpenLegacy Hub 3.x it upgrades that Hub and keeps its data.
+                      In a namespace with OL-Hub 3.x it upgrades that OL-Hub and keeps its data.
   add APP...          Add apps, e.g.:  add ol-next ol-coreiq
   remove APP...       Remove apps (data kept). With --purge their data is deleted too.
   activate-license F  Add or replace the master licence, e.g.:  activate-license master-license.jwt
@@ -47,7 +47,7 @@ ${C_BOLD}Every day${C_RESET}
   logs [PART]         Watch the logs (Ctrl+C stops), e.g.:  logs ol-hub
 
 ${C_BOLD}Your own Keycloak or PostgreSQL${C_RESET}  (KEYCLOAK_URL, DB_HOST in install.conf)
-  check-keycloak      Does Keycloak have every setting the Hub needs? Changes nothing.
+  check-keycloak      Does Keycloak have every setting OL-Hub needs? Changes nothing.
   keycloak-realm      Write the realm file to import into your own Keycloak.
   sync-keycloak       Re-apply the sign-in settings of the Keycloak this installer runs.
 
@@ -55,7 +55,7 @@ ${C_BOLD}Other${C_RESET}
   rollback-3x FILE    After an upgrade from 3.x: go back, with the backup the upgrade made.
   list-images         The images to copy into your own registry (cluster without internet).
   set-secret APP K=V  Set one key of an app's secret and restart the app.
-  uninstall           Remove the Hub and the apps. The data is kept; install brings it back.
+  uninstall           Remove OL-Hub and the apps. The data is kept; install brings it back.
   uninstall --purge   Remove everything (ALL data and passwords in the namespace) and start over.
   help                This list.
 
@@ -128,8 +128,8 @@ load_installed() {
   preflight
   load_config
   finalize_config
-  [[ "$LEGACY" != pending ]] || die "$NAMESPACE holds OpenLegacy Hub 3.x: ./install.sh install upgrades it first"
-  exists_deploy ol-hub || [[ "$DRY_RUN" == true ]] || die "No OpenLegacy Hub in namespace $NAMESPACE - ./install.sh installs it"
+  [[ "$LEGACY" != pending ]] || die "$NAMESPACE holds OL-Hub 3.x: ./install.sh install upgrades it first"
+  exists_deploy ol-hub || [[ "$DRY_RUN" == true ]] || die "No OL-Hub in namespace $NAMESPACE - ./install.sh installs it"
 }
 
 # The first time, in a terminal: ask, and save the answers in install.conf when all are given
@@ -141,7 +141,7 @@ first_run_questions() {
 
   q_heading "1. Namespace"
   echo "     The OpenShift project everything goes into. It is created if it does not exist."
-  echo "     To upgrade OpenLegacy Hub 3.x, type the namespace it runs in."
+  echo "     To upgrade OL-Hub 3.x, type the namespace it runs in."
   echo
   while :; do
     ask NAMESPACE "     Namespace" "${NAMESPACE:-ol-hub}"
@@ -155,11 +155,11 @@ first_run_questions() {
     ask_license
     n=3
   else
-    echo "     Found OpenLegacy Hub 3.x here ($(legacy_version)): it will be upgraded. Its data, licence and sign-in stay."
+    echo "     Found OL-Hub 3.x here ($(legacy_version)): it will be upgraded. Its data, licence and sign-in stay."
   fi
 
   q_heading "$n. Apps"
-  echo "     The Hub is always installed. Mark the apps to install; you can add or remove"
+  echo "     OL-Hub is always installed. Mark the apps to install; you can add or remove"
   echo "     apps later."
   echo
   local pre=ol-integration
@@ -210,7 +210,7 @@ ask_database() {
   safe_text "$DB_NAME$DB_USER" || die "The database and user names must not contain quotes, \$, \\ or \`"
   while :; do ask_secret DB_PASSWORD "     Password (not shown): "; [[ -z "$DB_PASSWORD" ]] || break; echo "     The password is needed."; done
   if yes_no "     Encrypt the connections (TLS)?" y; then DB_SSL=true; else DB_SSL=false; return 0; fi
-  echo "     Is the server's certificate from a private or cloud provider's CA (Amazon RDS, your company)? The Hub"
+  echo "     Is the server's certificate from a private or cloud provider's CA (Amazon RDS, your company)? OL-Hub"
   echo "     needs that CA certificate then, as a .pem file. Enter = no, it is from a public authority."
   while :; do
     ask DB_SSL_CA_FILE "     CA certificate file" "$DB_SSL_CA_FILE"
@@ -238,7 +238,7 @@ ask_keycloak() {
   if $there; then
     while :; do ask_secret KEYCLOAK_CLIENT_SECRET "     Secret of its client hub-client (not shown): "; [[ -z "$KEYCLOAK_CLIENT_SECRET" ]] || break; echo "     It is in Clients > hub-client > Credentials."; done
   else
-    echo "     Realm ol-hub, which the Hub needs, is not there yet: the installer writes a file for you to import."
+    echo "     Realm ol-hub, which OL-Hub needs, is not there yet: the installer writes a file for you to import."
   fi
 }
 
@@ -339,9 +339,9 @@ hub_apps_args() {
     # an app not upgraded since the ol- prefix still runs under its old Deployment name
     if [[ "$DRY_RUN" == true ]] || deploy_ready "$a" || deploy_ready "$(app_obj "$a")"; then args+=(--set "apps.$a=true")
     elif grep -qx -- "$a" <<<"$on"; then
-      warn "$a is not Ready - left switched on in the Hub, as it was"; args+=(--set "apps.$a=true")
+      warn "$a is not Ready - left switched on in OL-Hub, as it was"; args+=(--set "apps.$a=true")
     elif ! exists_deploy "$a"; then :     # not installed yet: switched on after it is
-    else warn "$a is not Ready - left switched off in the Hub (re-run when it is)"; fi
+    else warn "$a is not Ready - left switched off in OL-Hub (re-run when it is)"; fi
   done
   (( ${#args[@]} == 0 )) || printf '%s\n' "${args[@]}"
 }
@@ -392,7 +392,7 @@ stop_old_first() {   # not in the chart: a server-side apply cannot take the rol
   [[ "$(oc -n "$NAMESPACE" get deploy ol-hub -o jsonpath='{.spec.strategy.type}' 2>/dev/null)" != Recreate ]] || return 1
   oc -n "$NAMESPACE" patch deploy ol-hub --type=merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}' >/dev/null
 }
-helm_hub() {   # the Hub with the apps that are on; extra helm args
+helm_hub() {   # OL-Hub with the apps that are on; extra helm args
   local hub_args=() own_route=true
   mapfile -t hub_args < <(hub_apps_args)
   if [[ "$DRY_RUN" != true ]] && exists_deploy ol-hub && hub_needs_recreate; then
@@ -405,7 +405,7 @@ helm_hub() {   # the Hub with the apps that are on; extra helm args
 hub_switch() {   # only when an app is switched on or off, or the image differs
   if [[ "$DRY_RUN" != true && "$(hub_apps_args 2>/dev/null | sed -n 's/^apps\.\(.*\)=true$/\1/p' | sort)" == "$(hub_switches_now)" \
         && "$(running_image hub)" == "$IMAGE_HUB" ]] && deploy_ready ol-hub; then
-    ok "the Hub shows them already"; return 0
+    ok "OL-Hub shows them already"; return 0
   fi
   helm_hub --set migration.enabled=false
 }
@@ -438,7 +438,7 @@ show_plan() {
   section "Plan"
   info "Cluster:    $(oc whoami --show-server 2>/dev/null || echo '(dry run)')  as $(oc whoami 2>/dev/null || echo '-')"
   info "Namespace:  $NAMESPACE$(oc get namespace "$NAMESPACE" >/dev/null 2>&1 || echo ' (will be created)')"
-  info "Hub:        https://$HUB_HOST  (version $(image_tag "$IMAGE_HUB"))"
+  info "OL-Hub:     https://$HUB_HOST  (version $(image_tag "$IMAGE_HUB"))"
   case $KC_MODE in
     external) info "Keycloak:   $KC_PUBLIC (your own, nothing is changed there)" ;;
     existing) info "Keycloak:   $KC_PUBLIC (from 3.x, $([[ "$KC_MANAGED" == true ]] && echo 'KEYCLOAK_MANAGE=true: missing settings are added' || echo 'stays as it is'))" ;;
@@ -447,8 +447,8 @@ show_plan() {
   if [[ "$BUNDLED_DB" == true ]]; then info "Database:   PostgreSQL in the namespace$([[ "$LEGACY_POSTGRES" != true ]] || echo ' (from 3.x, stays as it is)')"
   else info "Database:   $DB_HOST:$DB_PORT/$DB_NAME (your own$([[ "$DB_SSL" != true ]] || echo ', encrypted'))"; fi
   if [[ -n "$MASTER_LICENSE_FILE" ]]; then read_license
-  elif [[ "$LEGACY" != no ]]; then info "Licence:    the one the Hub has"
-  elif ! exists_deploy ol-hub; then info "Licence:    none yet - give it later in the Hub, or with ./install.sh activate-license <file>"; fi
+  elif [[ "$LEGACY" != no ]]; then info "Licence:    the one OL-Hub has"
+  elif ! exists_deploy ol-hub; then info "Licence:    none yet - give it later in OL-Hub, or with ./install.sh activate-license <file>"; fi
   if [[ "$LEGACY" == pending ]]; then legacy_plan; fi
   if [[ "$DRY_RUN" != true ]]; then
     local miss
@@ -481,7 +481,7 @@ ask_missing_settings() {
   fi
 }
 
-check_new_images() {   # check_new_images <app>...: the Hub, what runs next to it, and these apps
+check_new_images() {   # check_new_images <app>...: OL-Hub, what runs next to it, and these apps
   local a imgs=("$IMAGE_HUB")
   [[ "$BUNDLED_DB" != true || "$LEGACY_POSTGRES" == true ]] || imgs+=("$IMAGE_POSTGRES")
   [[ "$KC_MODE" != bundled ]] || imgs+=("$IMAGE_KEYCLOAK")
@@ -491,7 +491,7 @@ check_new_images() {   # check_new_images <app>...: the Hub, what runs next to i
 
 do_install() {
   (( ${#CMD_ARGS[@]} == 0 )) || die "install takes no arguments ('${CMD_ARGS[*]}'). To add apps: ./install.sh add ${CMD_ARGS[*]}"
-  set_title "Installing OpenLegacy Hub"
+  set_title "Installing OL-Hub"
   preflight
   load_config
   first_run_questions
@@ -529,12 +529,12 @@ do_install() {
   fi
 
   if [[ "$upgrading" == true && "$DRY_RUN" != true ]]; then
-    if [[ "$KC_MODE" == external ]]; then keycloak_external; fi      # while the old Hub still runs
+    if [[ "$KC_MODE" == external ]]; then keycloak_external; fi      # while the old OL-Hub still runs
     CHECKED_IMAGES=true; spin "getting the new images" check_new_images "${SELECTED_APPS[@]}" || exit 1
-    step "The old Hub: stop, back up, copy its files"
+    step "The old OL-Hub: stop, back up, copy its files"
     legacy_stop_hub
     spin "backing up the database" legacy_backup || exit 1
-    spin "copying the files of the old Hub" legacy_copy_files || exit 1
+    spin "copying the files of the old OL-Hub" legacy_copy_files || exit 1
   fi
 
   step "Keycloak"
@@ -546,7 +546,7 @@ do_install() {
        helm_up keycloak "$ROOT/charts/ol-keycloak" --set-string "image=$IMAGE_KEYCLOAK" ;;
   esac
 
-  step "OpenLegacy Hub"
+  step "OL-Hub"
   # migration hook first (schemas); apps already Ready stay switched on, new ones in the last step
   if [[ "$LEGACY" != no && "$DRY_RUN" != true ]]; then legacy_adopt_service; LEGACY_MIGRATING=true; fi
   helm_hub
@@ -561,7 +561,7 @@ do_install() {
   for a in "${SELECTED_APPS[@]}"; do install_app "$a"; done
   (( ${#SELECTED_APPS[@]} )) || info "none selected"
 
-  step "Show the apps in the Hub"
+  step "Show the apps in OL-Hub"
   hub_switch
   if [[ "$DRY_RUN" == true ]]; then ok "dry run complete - manifests in generated/"; return 0; fi
   [[ "$(integration_rbac)" == hub ]] || activate_license
@@ -579,11 +579,11 @@ summary() {
   else printf ':\n      user      %s\n      password  %s\n' "$HUB_ADMIN_USER" "$(interactive && echo "$(secret_value ol-hub-admin-user password)" || echo '(./install.sh credentials)')"; fi
   printf '\n  Keycloak admin console:  %s/admin\n' "$KC_PUBLIC"
   if (( ${#SELECTED_APPS[@]} )); then
-    printf '\n  The apps (after you sign in to the Hub):\n'
+    printf '\n  The apps (after you sign in to OL-Hub):\n'
     for a in "${SELECTED_APPS[@]}"; do
       case $a in
         ol-dataiq-batch) printf '    %-15s https://%s  (DataIQ'"'"'s "View job" links)\n' "DataIQ batch" "${APP_HOST[$a]}" ;;
-        ol-agent-runtime|ol-integration) printf '    %-15s part of the Hub\n' "$(app_name "$a")" ;;
+        ol-agent-runtime|ol-integration) printf '    %-15s part of OL-Hub\n' "$(app_name "$a")" ;;
         ol-code|ol-terminal) printf '    %-15s https://%s/%s  (on its own: https://%s)\n' "$(app_name "$a")" "$HUB_HOST" "$a" "${APP_HOST[$a]}" ;;
         *)               printf '    %-15s https://%s/%s\n' "$(app_name "$a")" "$HUB_HOST" "$a" ;;
       esac
@@ -605,7 +605,7 @@ finish_offers() {
     save_cred_file
     echo
   fi
-  if yes_no "  Open the Hub in your browser now?" y; then open_url "https://$HUB_HOST"; fi
+  if yes_no "  Open OL-Hub in your browser now?" y; then open_url "https://$HUB_HOST"; fi
 }
 
 # Add apps to an existing install: secrets, the apps (+ dependencies), redirect URIs, Hub switches.
@@ -636,7 +636,7 @@ do_add() {
   [[ "$DRY_RUN" == true ]] || keycloak_apply          # redirect URIs for new app routes
   step "Apps"
   for a in "${new[@]}"; do install_app "$a"; done
-  step "Show the apps in the Hub"
+  step "Show the apps in OL-Hub"
   hub_switch
   [[ "$DRY_RUN" != true ]] || return 0
   if [[ "$CONF_EXISTS" == true ]]; then set_conf APPS "${SELECTED_APPS[*]}"; fi
@@ -650,7 +650,7 @@ do_remove() {
   (( ${#CMD_ARGS[@]} )) || die "Which app? ./install.sh remove <app> [<app>...]"
   APPS_OVERRIDE=""
   load_installed
-  pin_images   # the Hub switch keeps the Hub image it runs, not images.conf's (as in add)
+  pin_images   # the OL-Hub switch keeps the OL-Hub image it runs, not images.conf's (as in add)
   local a d keep=() i rel
   for i in "${!CMD_ARGS[@]}"; do CMD_ARGS[i]=$(canonical_app "${CMD_ARGS[$i]}"); done
   for a in "${CMD_ARGS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || die "'$a' is not installed in $NAMESPACE (installed: ${INSTALLED_APPS[*]:-none})"; done
@@ -671,7 +671,7 @@ do_remove() {
   confirm "Proceed?" || stop_here
   SELECTED_APPS=("${keep[@]}")
   write_global_values
-  section "Take the apps out of the Hub"
+  section "Take the apps out of OL-Hub"
   hub_switch
   [[ "$DRY_RUN" != true ]] || return 0
   section "Remove the apps"
@@ -733,7 +733,7 @@ wait_ready() {   # wait_ready <deployment> <name>
 
 do_stop() {
   load_installed
-  confirm "Stop OpenLegacy Hub in $NAMESPACE? Nobody can use it until you start it again. The data is kept." || stop_here
+  confirm "Stop OL-Hub in $NAMESPACE? Nobody can use it until you start it again. The data is kept." || stop_here
   local c all; mapfile -t all < <(components | tac)
   for c in "${all[@]}"; do
     oc -n "$NAMESPACE" scale deploy "$(component_object "$c")" --replicas=0 >/dev/null && ok "$(app_name "$c") stopped"
@@ -748,7 +748,7 @@ do_start() {
     wait_ready "$d" "$(app_name "$c")" || rc=1
   done
   (( rc == 0 )) || die "not everything started (./install.sh status)"
-  info "Hub: https://$HUB_HOST"
+  info "OL-Hub: https://$HUB_HOST"
 }
 do_restart() {
   load_installed
@@ -759,7 +759,7 @@ do_restart() {
     spin "restarting ${CMD_ARGS[0]}" oc -n "$NAMESPACE" rollout status "deploy/$d" --timeout=600s >/dev/null || die "${CMD_ARGS[0]} does not answer yet: $(pod_problem "$d")"
     ok "${CMD_ARGS[0]} restarted"; return 0
   fi
-  confirm "Restart everything in $NAMESPACE? The Hub does not answer for a few minutes." || stop_here
+  confirm "Restart everything in $NAMESPACE? OL-Hub does not answer for a few minutes." || stop_here
   mapfile -t all < <(components)
   for c in "${all[@]}"; do
     d=$(component_object "$c")
@@ -819,7 +819,7 @@ do_status() {
   for c in "${INSTALLED_APPS[@]}"; do
     if [[ "$c" == ol-terminal ]]; then status_url "$c" "https://${APP_HOST[$c]}/"; fi
     if in_list "$c" "${APPS_IN_HUB[@]}" && ! grep -qx -- "$c" <<<"$on"; then
-      printf '  %-16s %snot shown in the Hub%s (./install.sh install switches it on)\n' "$c" "$C_YELLOW" "$C_RESET"; bad=1; fi
+      printf '  %-16s %snot shown in OL-Hub%s (./install.sh install switches it on)\n' "$c" "$C_YELLOW" "$C_RESET"; bad=1; fi
   done
 
   section "Database, tenant and licence"
@@ -835,7 +835,7 @@ do_status() {
   psql_pod_down
 
   section "Addresses"
-  printf '  Hub:       https://%s\n  Keycloak:  %s/admin\n' "$HUB_HOST" "$KC_PUBLIC"
+  printf '  OL-Hub:    https://%s\n  Keycloak:  %s/admin\n' "$HUB_HOST" "$KC_PUBLIC"
   if [[ "$LEGACY" == done ]]; then info "Upgraded from 3.x. Keep the Helm release '$LEGACY_RELEASE': it holds $(legacy_holds)"; fi
   return $bad
 }
@@ -868,12 +868,12 @@ TXT
 do_uninstall() {
   preflight; load_config; finalize_config
   [[ "$LEGACY" != pending ]] || helm -n "$NAMESPACE" status hub >/dev/null 2>&1 ||
-    die "$NAMESPACE holds OpenLegacy Hub 3.x, which this installer did not install. Nothing was removed"
+    die "$NAMESPACE holds OL-Hub 3.x, which this installer did not install. Nothing was removed"
   local r rels ours=() a
   rels=$(releases) || exit 1
   # only the releases of this installer: other Helm releases in the namespace are not touched
   for r in $(printf '%s\n' "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | tac) hub keycloak postgres; do ! grep -qx -- "$r" <<<"$rels" || ours+=("$r"); done
-  (( ${#ours[@]} )) || [[ "$PURGE" == true ]] || { info "Nothing of OpenLegacy Hub is installed in $NAMESPACE"; return 0; }
+  (( ${#ours[@]} )) || [[ "$PURGE" == true ]] || { info "Nothing of OL-Hub is installed in $NAMESPACE"; return 0; }
   section "Uninstall"
   info "Namespace:  $NAMESPACE on $(oc whoami --show-server)"
   info "Releases:   ${ours[*]:-<none>}"
@@ -890,7 +890,7 @@ do_uninstall() {
   else
     info "The data (volumes) and the secrets are kept: ./install.sh brings it all back."
     [[ "$LEGACY" == no ]] || info "PostgreSQL / Keycloak of the 3.x release stay. To go back to 3.x instead: ./install.sh rollback-3x <backup>"
-    confirm "Remove the Hub and the apps?" || stop_here
+    confirm "Remove OL-Hub and the apps?" || stop_here
     # the next install takes the Service and the data of 3.x over again
     [[ "$LEGACY" == no ]] || oc -n "$NAMESPACE" annotate secret ol-hub-secrets "$LEGACY_DONE-" >/dev/null 2>&1 || true
   fi
@@ -925,9 +925,9 @@ on_exit() {
   if [[ "$LEGACY" == pending && "$DRY_RUN" != true ]]; then
     if [[ "$LEGACY_MIGRATING" == false && "$LEGACY_STOPPED" == true ]]; then
       oc -n "$NAMESPACE" scale deploy hub-enterprise --replicas="$LEGACY_REPLICAS" >/dev/null 2>&1 &&
-        printf 'The database was not changed yet: the 3.x Hub is started again.\n' >&2
+        printf 'The database was not changed yet: the 3.x OL-Hub is started again.\n' >&2
     elif [[ "$LEGACY_MIGRATING" == true ]]; then
-      printf 'The 3.x Hub is stopped and its data is kept. Run the upgrade again: it continues here.\nTo go back to 3.x instead: ./install.sh rollback-3x <backup file in generated/>\n' >&2
+      printf 'The 3.x OL-Hub is stopped and its data is kept. Run the upgrade again: it continues here.\nTo go back to 3.x instead: ./install.sh rollback-3x <backup file in generated/>\n' >&2
     fi
   fi
   printf 'Re-running ./install.sh is safe.  Help: ./install.sh status   ./install.sh logs <part>   README.md > Troubleshooting\n' >&2

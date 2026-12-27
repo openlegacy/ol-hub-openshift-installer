@@ -50,7 +50,7 @@ declare -A APP_CARRY=(
 # The name people know
 app_name() {
   case $1 in
-    ol-hub)           echo "OpenLegacy Hub" ;;
+    ol-hub)           echo "OL-Hub" ;;
     keycloak)         echo "Keycloak" ;;
     postgres)         echo "PostgreSQL" ;;
     ol-integration)   echo "OL Integration" ;;
@@ -209,7 +209,7 @@ load_config() {
   fi
   [[ "$TENANT_ORGANIZATION$TENANT_CONTACT" != *'$'* ]] || die "TENANT_ORGANIZATION / TENANT_CONTACT must not contain '\$'"
   in_list "$OL_INTEGRATION_RBAC" auto legacy hub ||
-    die "OL_INTEGRATION_RBAC must be auto, legacy (Hub 4.0.3 and earlier) or hub (Hub 4.0.4 and later)"
+    die "OL_INTEGRATION_RBAC must be auto, legacy (OL-Hub 4.0.3 and earlier) or hub (OL-Hub 4.0.4 and later)"
   in_list "$DB_SSL" true false || die "DB_SSL must be true or false"
   in_list "$UPGRADE_BACKUP" true false || die "UPGRADE_BACKUP must be true or false"
   in_list "$KEYCLOAK_MANAGE" auto true false || die "KEYCLOAK_MANAGE must be auto, true or false"
@@ -333,7 +333,7 @@ report_integration_rbac() {   # one line, and a warning when OL-Integration's im
   info "OL-Integration RBAC: $rbac ($how)"
   oli=$(image_version "${IMAGE_OL_INTEGRATION:-}")
   if [[ -n "$oli" && "$(rbac_of_version "$oli")" != "$rbac" ]]; then
-    warn "IMAGE_OL_INTEGRATION ${IMAGE_OL_INTEGRATION##*/} expects RBAC $(rbac_of_version "$oli"), but the Hub uses $rbac: use a Hub and an OL-Integration of the same release (both 4.0.3 or earlier, or both 4.0.4 or later)"
+    warn "IMAGE_OL_INTEGRATION ${IMAGE_OL_INTEGRATION##*/} expects RBAC $(rbac_of_version "$oli"), but OL-Hub uses $rbac: use an OL-Hub and an OL-Integration of the same release (both 4.0.3 or earlier, or both 4.0.4 or later)"
   fi
   if [[ "$(coreiq_rbac)" != "$rbac" ]] && { in_list ol-coreiq "${SELECTED_APPS[@]:-}" || in_list ol-coreiq "${INSTALLED_APPS[@]:-}"; }; then
     warn "IMAGE_HUB ${IMAGE_HUB##*/} has no x.y.z version, so CoreIQ stays standalone and hub-only RBAC gets no CoreIQ resource types: set OL_INTEGRATION_RBAC=hub to turn it on"

@@ -189,7 +189,7 @@ ensure_integration_app_key() {
   if [[ -z "$keys" ]]; then
     ensure_secret ol-hub-secrets "OL_RBAC_APP_KEYS=ol-integration=$(secret_value ol-hub-secrets OL_INTEGRATION_RBAC_APP_KEY)"
   elif [[ ",$keys," != *,ol-integration=* ]]; then
-    warn "OL_RBAC_APP_KEYS in ol-hub-secrets does not bind ol-integration: the Hub refuses to start attached until it does"
+    warn "OL_RBAC_APP_KEYS in ol-hub-secrets does not bind ol-integration: OL-Hub refuses to start attached until it does"
   fi
   # A running OL-Integration reads its key only at start
   if [[ -z "$had" ]] && oc -n "$NAMESPACE" get deploy ol-integration >/dev/null 2>&1; then
@@ -214,7 +214,7 @@ ensure_coreiq_app_key() {
     oc -n "$NAMESPACE" patch secret ol-hub-secrets --type=merge --patch-file "$tmp/p.json" >/dev/null
     rm -rf "$tmp"
     ok "secret/ol-hub-secrets: OL_RBAC_APP_KEYS now binds coreiq"
-    if oc -n "$NAMESPACE" get deploy ol-hub >/dev/null 2>&1; then   # the Hub reads the list only at start
+    if oc -n "$NAMESPACE" get deploy ol-hub >/dev/null 2>&1; then   # OL-Hub reads the list only at start
       oc -n "$NAMESPACE" rollout restart deploy/ol-hub >/dev/null && info "restarted deploy/ol-hub"
     fi
   fi

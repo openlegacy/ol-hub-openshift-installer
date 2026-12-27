@@ -47,7 +47,7 @@ keycloak_url_ok() {   # keycloak_url_ok <url> -> 0, or 1 with KC_URL_ERR
   if [[ ! "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/.*)?$ ]]; then
     KC_URL_ERR="'$1' is not an https address (example: https://sso.example.com/auth)"
   elif [[ ! "$1" =~ ^https://[^/]+/auth$ ]]; then
-    KC_URL_ERR="'$1' must be https://<host>/auth. The Hub always calls Keycloak under /auth, so Keycloak has to answer there: start it with KC_HTTP_RELATIVE_PATH=/auth, or let its proxy publish it under /auth"
+    KC_URL_ERR="'$1' must be https://<host>/auth. OL-Hub always calls Keycloak under /auth, so Keycloak has to answer there: start it with KC_HTTP_RELATIVE_PATH=/auth, or let its proxy publish it under /auth"
   fi
   [[ -z "$KC_URL_ERR" ]]
 }
@@ -116,7 +116,7 @@ keycloak_check() {
   ok "realm ol-hub answers at $KC_PUBLIC"
   KC_TOK=$(hub_client_token)
   if [[ -z "$KC_TOK" ]]; then
-    kc_missing "client hub-client cannot sign in with the secret the Hub has" \
+    kc_missing "client hub-client cannot sign in with the secret OL-Hub has" \
       "Clients > hub-client: Client authentication and Service accounts on; copy its secret (Credentials) and give it once:  KEYCLOAK_CLIENT_SECRET='...' ./install.sh install -n $NAMESPACE"
     return 1
   fi
@@ -125,7 +125,7 @@ keycloak_check() {
   code=$(kc_api "users?max=1" "$tmp/users")
   case $code in
     200) ok "client hub-client: may read users" ;;
-    401) kc_missing "Keycloak refuses the Hub's administration calls (401): Team page, add user and change password fail" \
+    401) kc_missing "Keycloak refuses OL-Hub's administration calls (401): Team page, add user and change password fail" \
            "Clients > hub-client > Client scopes > Add client scope: kc-admin-api, as Default" ;;
     *)   kc_missing "client hub-client may not manage users (HTTP $code)" \
            "Clients > hub-client > Service accounts roles > Assign role: realm-management manage-users, view-users, query-users, view-realm" ;;
@@ -155,7 +155,7 @@ keycloak_check() {
     esac
   fi
   rm -rf "$tmp"; KC_TOK=""
-  if (( ${#KC_MISSING[@]} == 0 )); then ok "Keycloak has everything the Hub needs"
+  if (( ${#KC_MISSING[@]} == 0 )); then ok "Keycloak has everything OL-Hub needs"
   else info "Nothing was changed in Keycloak. ${#KC_MISSING[@]} setting(s) to look at, see above; check again: ./install.sh check-keycloak"; fi
   return 0
 }
@@ -205,14 +205,14 @@ keycloak_external() {
   info "your own Keycloak: $KEYCLOAK_URL (nothing is installed or changed there)"
   cluster_reaches "${KC_INTERNAL_ORIGIN#https://}" || die "pods in $NAMESPACE cannot open $KC_INTERNAL_ORIGIN. Open the firewall / DNS from the cluster, or set KEYCLOAK_INTERNAL_URL to an address the pods can reach"
   if [[ "$LEGACY" != no ]]; then      # it served 3.x: no realm to import, whatever is wrong here
-    keycloak_check || die "4.x cannot use your Keycloak yet (see above). Fix it and run ./install.sh again$([[ "$LEGACY" != pending ]] || echo '; the old Hub was not touched')"
+    keycloak_check || die "4.x cannot use your Keycloak yet (see above). Fix it and run ./install.sh again$([[ "$LEGACY" != pending ]] || echo '; the old OL-Hub was not touched')"
     return 0
   fi
   while ! keycloak_check; do
     write_realm_file
     realm_import_help
     interactive || die "your Keycloak is not ready (see above). Fix it and run ./install.sh again: it continues here"
-    yes_no "     Done? Check again" y || { info "Stopped before the Hub was installed. Run ./install.sh again when Keycloak is ready."; exit 0; }
+    yes_no "     Done? Check again" y || { info "Stopped before OL-Hub was installed. Run ./install.sh again when Keycloak is ready."; exit 0; }
   done
 }
 
@@ -231,7 +231,7 @@ keycloak_apply() {
 do_sync_keycloak() {
   if [[ "$KC_MODE" == external ]]; then
     section "Keycloak check (nothing is changed)"
-    keycloak_check || die "the Hub cannot work with this Keycloak yet"
+    keycloak_check || die "OL-Hub cannot work with this Keycloak yet"
     return 0
   fi
   if [[ "$KC_MANAGED" != true ]]; then
@@ -324,7 +324,7 @@ DO \$\$ BEGIN
 END \$\$;" >/dev/null || die "could not write the admin role of user '$HUB_ADMIN_USER'"
   # OL-Integration seeds the default tenant itself when it first starts
   if [[ "$TENANT_ID" != "$DEFAULT_TENANT_ID" ]] && ! psql_c "SELECT to_regclass('$ds.user_role') IS NOT NULL;" | grep -q t; then
-    warn "OL-Integration has no schema $ds - roles for tenant $TENANT_ID come only from the Hub (OL-Integration seeds the default tenant only)"
+    warn "OL-Integration has no schema $ds - roles for tenant $TENANT_ID come only from OL-Hub (OL-Integration seeds the default tenant only)"
   fi
   ok "user '$HUB_ADMIN_USER' is admin of tenant $TENANT_ID"
 }
@@ -348,6 +348,6 @@ hub_client_admin_api_scope() {
     return
   fi
   kc_exec "\$K update clients/$hcid/default-client-scopes/$sid -r ol-hub" >/dev/null \
-    || die "could not give hub-client the kc-admin-api scope, without which every Keycloak admin call the Hub makes answers 401"
+    || die "could not give hub-client the kc-admin-api scope, without which every Keycloak admin call OL-Hub makes answers 401"
   ok "hub-client: kc-admin-api scope assigned"
 }

@@ -17,7 +17,7 @@ set_title() { [[ -t 1 ]] && printf '\033]0;%s\007' "$1"; return 0; }
 ol_banner() {   # ol_banner "<status>" ["<second status line>"]
   local o=$C_ORANGE r=$C_RESET
   printf '\n%s      ____%s\n' "$o" "$r"
-  printf '%s     /\\   \\%s      %sOpenLegacy Hub%s\n' "$o" "$r" "$C_BOLD" "$r"
+  printf '%s     /\\   \\%s      %sOL-Hub%s\n' "$o" "$r" "$C_BOLD" "$r"
   printf '%s    /  \\___\\%s     OpenShift installer\n' "$o" "$r"
   printf '%s    \\  /   /%s     %s\n' "$o" "$r" "$1"
   printf '%s     \\/___/%s      %s\n\n' "$o" "$r" "${2:-}"
