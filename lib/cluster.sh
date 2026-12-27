@@ -85,15 +85,20 @@ pod_problem() {   # pod_problem <app label>
 # The database job of OL-Hub runs before OL-Hub itself starts. While it cannot start or fails, the OL-Hub pod says nothing
 # about it. Only this job's own events: an older job had the same name.
 hub_problem() {
-  local job uid why=""
+  local job uid active failed why=""
   job=$(oc -n "$NAMESPACE" get job ol-hub-migrate -o json 2>/dev/null) || { pod_problem ol-hub; return 0; }
   if [[ "$(jq -r '.status.succeeded // 0' <<<"$job")" != 0 ]]; then pod_problem ol-hub; return 0; fi
-  uid=$(jq -r .metadata.uid <<<"$job")
-  if [[ "$(jq -r '(.status.active // 0) + (.status.failed // 0)' <<<"$job")" == 0 ]]; then
+  read -r uid active failed < <(jq -r '"\(.metadata.uid) \(.status.active // 0) \(.status.failed // 0)"' <<<"$job")
+  if (( active + failed == 0 )); then
     why=$(oc -n "$NAMESPACE" get events --field-selector "involvedObject.uid=$uid,type=Warning" -o json 2>/dev/null \
       | jq -r '.items | sort_by(.lastTimestamp // .eventTime) | last | .message // empty' | sed 's/^(combined from similar events): //; s/^Error creating: //')
-  else why=$(pod_problem ol-hub-migrate); fi
-  [[ -n "$why" && "$why" != starting ]] || { printf 'starting'; return 0; }
+    why=${why:-has no pod yet}
+  else
+    why=$(pod_problem ol-hub-migrate)
+    if [[ "$why" == starting ]]; then
+      if (( failed )); then why="failed ($failed of 3 attempts)"; else why="still running"; fi
+    fi
+  fi
   printf 'the database job ol-hub-migrate: %s' "$why" | tr '\n' ' ' | cut -c1-400
 }
 
@@ -216,9 +221,10 @@ check_cluster_rules() {
   if [[ "$(jq length "$all" 2>/dev/null || echo 0)" == 0 ]]; then
     warn "could not check the rules of the namespace beforehand: $(tail -1 "$dir/err" | cut -c1-200)"; rm -rf "$dir"; return 0
   fi
-  # the objects themselves, and the pods that the Deployments and the Job will make
-  new=$(oc -n "$NAMESPACE" get deploy,pvc -o json 2>/dev/null | jq -c '[.items[] | .kind+"/"+.metadata.name]' || true)
-  jq --argjson have "${new:-[]}" '{apiVersion:"v1",kind:"List",items:([.[] | select(.kind != "ConfigMap" and .kind != "Secret") | select((.kind=="PersistentVolumeClaim" and ("PersistentVolumeClaim/"+.metadata.name | IN($have[]))) | not)] + [.[] | select(.spec.template.spec.containers?) |
+  # the objects themselves, and the pods that the Deployments and the Job will make. A job left by a failed run cannot be
+  # changed, only replaced, which Helm does: it is no reason to refuse.
+  new=$(oc -n "$NAMESPACE" get deploy,pvc,job -o json 2>/dev/null | jq -c '[.items[] | .kind+"/"+.metadata.name]' || true)
+  jq --argjson have "${new:-[]}" '{apiVersion:"v1",kind:"List",items:([.[] | select(.kind != "ConfigMap" and .kind != "Secret") | select(((.kind=="PersistentVolumeClaim" or .kind=="Job") and (.kind+"/"+.metadata.name | IN($have[]))) | not)] + [.[] | select(.spec.template.spec.containers?) |
         {apiVersion:"v1",kind:"Pod",metadata:{name:(.metadata.name+"-check"),labels:.spec.template.metadata.labels,annotations:.spec.template.metadata.annotations},
          spec:(.spec.template.spec + {restartPolicy:"Never"})}])}' "$all" > "$dir/list.json"
   oc -n "$NAMESPACE" apply --server-side --force-conflicts --field-manager=ol-hub-check --dry-run=server -f "$dir/list.json" >/dev/null 2>"$dir/err" || true
