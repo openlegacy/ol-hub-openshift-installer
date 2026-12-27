@@ -233,15 +233,33 @@ legacy_new_db_password() {
   [[ "$BUNDLED_DB" != true ]] || return 0
   local s k tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
   secret_value ol-db OL_DB_PASSWORD > "$tmp/pw"
-  for s in hub-enterprise:OL_DB_PASSWORD hub-enterprise-keycloak:KC_DB_PASSWORD hub-enterprise-keycloak:DB_PASSWORD; do
+  for s in hub-enterprise:OL_DB_PASSWORD hub-enterprise-keycloak:KC_DB_PASSWORD hub-enterprise-keycloak:DB_PASSWORD hub-enterprise-db-migration-job:OL_DB_PASSWORD; do
     k=${s#*:}; s=${s%%:*}
     [[ -n "$(secret_value "$s" "$k")" && "$(secret_value "$s" "$k")" != "$(cat "$tmp/pw")" ]] || continue
-    secret_set "$s" "$k" < "$tmp/pw" && LEGACY_DB_PASSWORD_SET=true
+    secret_set "$s" "$k" < "$tmp/pw" && LEGACY_SECRETS_SET=true
   done
   rm -rf "$tmp"
 }
 
-LEGACY_DB_PASSWORD_SET=false
+# Helm's rollback writes its own older copy of the secrets of 3.x. Keys and passwords changed in the cluster since then must stay:
+# with an older encryption key the stored data cannot be read.
+legacy_save_secrets() {   # legacy_save_secrets <folder>
+  local s
+  for s in hub-enterprise hub-enterprise-keycloak hub-enterprise-postgres hub-enterprise-db-migration-job; do
+    [[ -z "$(oc -n "$NAMESPACE" get secret "$s" --ignore-not-found -o name)" ]] || oc -n "$NAMESPACE" get secret "$s" -o json | jq -S '{data}' > "$1/$s" || return 1
+  done
+}
+legacy_restore_secrets() {
+  local f s
+  for f in "$1"/*; do
+    s=$(basename "$f")
+    cmp -s "$f" <(oc -n "$NAMESPACE" get secret "$s" -o json | jq -S '{data}') && continue
+    oc -n "$NAMESPACE" patch secret "$s" --type=merge --patch-file "$f" >/dev/null || return 1
+    LEGACY_SECRETS_SET=true
+  done
+}
+
+LEGACY_SECRETS_SET=false
 LEGACY_STOPPED=false; LEGACY_REPLICAS=1     # on_exit starts it again while the database is still 3.x
 legacy_stop_hub() {
   LEGACY_REPLICAS=$(oc -n "$NAMESPACE" get deploy hub-enterprise -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
@@ -332,7 +350,7 @@ legacy_holds() {
 
 # ./install.sh rollback-3x <backup file>: back to the 3.x Hub, as it was when the backup was made
 rollback_3x() {   # rollback_3x <file>
-  local f=$1 r a s schemas rels rev
+  local f=$1 r a s schemas rels rev keep
   gzip -t "$f" 2>/dev/null && gzip -dc "$f" | tail -5 | grep -q 'PostgreSQL database dump complete' || die "$f is not a complete backup made by the upgrade (generated/backup-3x-...sql.gz)"
   mapfile -t schemas < <(gzip -dc "$f" | sed -n 's/^CREATE SCHEMA "\{0,1\}\([a-z0-9_]*\)"\{0,1\};$/\1/p')
   in_list operational "${schemas[@]}" || die "$f does not hold the Hub's database"
@@ -376,9 +394,15 @@ rollback_3x() {   # rollback_3x <file>
   oc -n "$NAMESPACE" annotate secret ol-hub-secrets "$LEGACY_DONE-" >/dev/null 2>&1 || true
   rev=$(releases_json | jq -r --arg r "$LEGACY_RELEASE" '.[] | select(.name == $r) | .revision')
   # brings back the Service of 3.x and starts the old Hub and Keycloak
-  helm -n "$NAMESPACE" rollback "$LEGACY_RELEASE" "$rev" --force-conflicts >/dev/null || die "helm could not start the 3.x release again (helm -n $NAMESPACE rollback $LEGACY_RELEASE $rev --force-conflicts)"
-  legacy_new_db_password      # Helm brought back the password of then
-  if [[ "$LEGACY_DB_PASSWORD_SET" == true ]]; then
+  keep=$(mktemp -d); chmod 700 "$keep"
+  legacy_save_secrets "$keep" || { rm -rf "$keep"; die "cannot read the secrets of 3.x. The database is back as it was before the upgrade; run the same command again"; }
+  helm -n "$NAMESPACE" rollback "$LEGACY_RELEASE" "$rev" --force-conflicts >/dev/null || { rm -rf "$keep"; die "helm could not start the 3.x release again (helm -n $NAMESPACE rollback $LEGACY_RELEASE $rev --force-conflicts)"; }
+  legacy_restore_secrets "$keep" || warn "the secrets of 3.x could not be set back to what they were: compare them with Helm's (oc -n $NAMESPACE get secret hub-enterprise)"
+  rm -rf "$keep"
+  legacy_new_db_password
+  if [[ "$LEGACY_SECRETS_SET" == true ]]; then
+    # its pods hold the older password and would try it again and again; the database is up to date already
+    oc -n "$NAMESPACE" delete job hub-enterprise-db-migration-job --ignore-not-found --wait=false >/dev/null
     for r in hub-enterprise-keycloak hub-enterprise; do ! exists_deploy "$r" || oc -n "$NAMESPACE" rollout restart "deploy/$r" >/dev/null; done
   fi
   for r in hub-enterprise-keycloak hub-enterprise; do

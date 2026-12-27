@@ -234,6 +234,7 @@ It removes the 4.x Hub and the apps, restores the backup and starts 3.x again. E
 Your own Keycloak, and everything in your own PostgreSQL that is not the Hub's, is not touched on the way back either.
 3.x connects to your own PostgreSQL without encryption: when the database accepts only encrypted connections by then, the installer
 says so and stops before it changes anything.
+Keys and passwords of 3.x that you changed in the cluster stay as they are now, not as Helm remembers them.
 Keep `generated/` until you no longer need the way back.
 
 ---
