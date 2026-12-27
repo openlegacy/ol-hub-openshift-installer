@@ -1,5 +1,5 @@
-# CoreIQ 1.7.11 (COREIQ-RUNBOOK.md). Hub remote /remotes/ol-coreiq (Hub image 17fe9420... or later). Own schema coreiq.
-# Hub RBAC (OL_HUB_PLATFORM_FEATURES) needs a CoreIQ build of 2026-12-10 or later; earlier 1.7.11 builds register nothing.
+# CoreIQ 1.7.13 (COREIQ-RUNBOOK.md). Hub remote /remotes/ol-coreiq (Hub image 17fe9420... or later). Own schema coreiq.
+# Hub RBAC (OL_HUB_PLATFORM_FEATURES) needs a CoreIQ build of 2026-12-10 or later: 1.7.13 has it, 1.7.11-onprem registers nothing.
 # /health is the unauthenticated probe (/api/health answers 401 with Hub sign-in on).
 # Do not set OL_HUB_IAM_* next to KEYCLOAK_* (they win when set), OL_TOOL_LICENSE or OL_HUB_API_KEY.
 name: ol-coreiq
