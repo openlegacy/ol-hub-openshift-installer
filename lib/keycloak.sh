@@ -117,7 +117,7 @@ keycloak_check() {
   KC_TOK=$(hub_client_token)
   if [[ -z "$KC_TOK" ]]; then
     kc_missing "client hub-client cannot sign in with the secret the Hub has" \
-      "Clients > hub-client: Client authentication and Service accounts on; copy its secret (Credentials) to KEYCLOAK_CLIENT_SECRET in $(basename "$CONF_FILE")"
+      "Clients > hub-client: Client authentication and Service accounts on; copy its secret (Credentials) and give it once:  KEYCLOAK_CLIENT_SECRET='...' ./install.sh install -n $NAMESPACE"
     return 1
   fi
   ok "client hub-client: secret accepted"
@@ -204,6 +204,10 @@ TXT
 keycloak_external() {
   info "your own Keycloak: $KEYCLOAK_URL (nothing is installed or changed there)"
   cluster_reaches "${KC_INTERNAL_ORIGIN#https://}" || die "pods in $NAMESPACE cannot open $KC_INTERNAL_ORIGIN. Open the firewall / DNS from the cluster, or set KEYCLOAK_INTERNAL_URL to an address the pods can reach"
+  if [[ "$LEGACY" != no ]]; then      # it served 3.x: no realm to import, whatever is wrong here
+    keycloak_check || die "4.x cannot use your Keycloak yet (see above). Fix it and run ./install.sh again$([[ "$LEGACY" != pending ]] || echo '; the old Hub was not touched')"
+    return 0
+  fi
   while ! keycloak_check; do
     write_realm_file
     realm_import_help

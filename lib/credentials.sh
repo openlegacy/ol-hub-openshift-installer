@@ -19,7 +19,7 @@ cred_block() {   # cred_block <hub|keycloak|coreiq|atomiq|api|database>
       echo "OpenLegacy Hub - sign in here. Every app in the Hub uses this same sign-in."
       echo "    address   https://$HUB_HOST"
       pw=$(secret_value ol-hub-admin-user password)
-      if [[ "$KC_MODE" == existing || -z "$pw" ]]; then echo "    user      the users and passwords you had before the upgrade"
+      if [[ "$LEGACY" != no || -z "$pw" ]]; then echo "    user      the users and passwords you had before the upgrade"
       else
         echo "    user      $HUB_ADMIN_USER"
         echo "    password  $pw"

@@ -90,12 +90,45 @@ pod_last_words() {   # pod_last_words <app label>
   { oc -n "$NAMESPACE" logs "$pod" --previous --tail=12 2>/dev/null || oc -n "$NAMESPACE" logs "$pod" --tail=12 2>/dev/null || true; } | cut -c1-220 | sed 's/^/    /'
 }
 
-# Can a pod in this namespace open host:443 ? (in the PostgreSQL pod, or the helper pod of lib/db.sh)
+# Can a pod in this namespace open host:443 ? Always from the helper pod of lib/db.sh: a PostgreSQL pod from 3.x can
+# have network rules of its own that the new pods do not have
 cluster_reaches() {   # cluster_reaches <host[:port]>
-  local host=${1%%:*} port=443 target
+  local host=${1%%:*} port=443
   [[ "$1" != *:* ]] || port=${1##*:}
-  if [[ "$BUNDLED_DB" == true ]]; then target=deploy/hub-enterprise-postgres; else psql_pod_up || return 1; target=$PSQL_POD; fi
-  oc -n "$NAMESPACE" exec "$target" -- timeout 15 bash -c "</dev/tcp/$host/$port" >/dev/null 2>&1
+  psql_pod_up || return 1
+  oc -n "$NAMESPACE" exec "$PSQL_POD" -- timeout 15 bash -c "</dev/tcp/$host/$port" >/dev/null 2>&1
+}
+
+# Pull every image that does not run here yet once, before anything is changed: a wrong registry, password or tag shows now,
+# and on an upgrade the old Hub is away for a shorter time. One small pod, one image after the other.
+check_images() {   # check_images <image>...
+  local pod=ol-check-images-$$ spec i p phase="" bad="" imgs=() a have
+  have=$(oc -n "$NAMESPACE" get deploy -o json 2>/dev/null | jq -r '.items[].spec.template.spec.containers[].image' || true)
+  for a in "$@"; do [[ -z "$a" ]] || grep -qxF -- "$a" <<<"$have" || in_list "$a" "${imgs[@]}" || imgs+=("$a"); done
+  (( ${#imgs[@]} )) || return 0
+  spec=$(printf '%s\n' "${imgs[@]}" | jq -Rn --arg n "$pod" --arg ps "$IMAGE_PULL_SECRET" --arg pp "$IMAGE_PULL_POLICY" --arg cpu "$(cpu_limit)" '
+    def c($i; $img): {name:"i\($i)",image:$img,imagePullPolicy:$pp,command:["sh","-c",":"],
+      securityContext:{allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}},
+      resources:{requests:{cpu:"10m",memory:"32Mi"},limits:({memory:"256Mi"} + (if $cpu=="" then {} else {cpu:$cpu} end))}};
+    [inputs | select(length > 0)] as $all | {apiVersion:"v1",kind:"Pod",metadata:{name:$n,labels:{app:"ol-check-images","app.kubernetes.io/part-of":"ol-hub"}},
+    spec:{restartPolicy:"Never",automountServiceAccountToken:false,activeDeadlineSeconds:3600,terminationGracePeriodSeconds:1,
+      imagePullSecrets:(if $ps=="" then [] else [{name:$ps}] end),securityContext:{runAsNonRoot:true,seccompProfile:{type:"RuntimeDefault"}},
+      initContainers:[range(0; $all|length - 1) as $i | c($i; $all[$i])],containers:[c(($all|length) - 1; $all[-1])]}}')
+  oc -n "$NAMESPACE" create -f - <<<"$spec" >/dev/null || { warn "the images could not be checked beforehand"; return 0; }
+  for (( i = 0; i < 900; i++ )); do
+    p=$(oc -n "$NAMESPACE" get pod "$pod" -o json 2>/dev/null) || p='{}'
+    phase=$(jq -r '.status.phase // ""' <<<"$p")
+    [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+    # the second refusal in a row counts: a registry may be slow once
+    bad=$(jq -r '[(.status.initContainerStatuses[]?, .status.containerStatuses[]?) | select(.state.waiting.reason // "" | test("ImagePullBackOff|InvalidImageName|ErrImageNeverPull")) | "\(.image): \(.state.waiting.message // .state.waiting.reason)"][0] // empty' <<<"$p")
+    [[ -z "$bad" ]] || break
+    (( i != 60 )) || info "still getting the images ($(pod_problem ol-check-images))"
+    sleep 2
+  done
+  oc -n "$NAMESPACE" delete pod "$pod" --wait=false --ignore-not-found >/dev/null 2>&1 || true
+  [[ -z "$bad" ]] || die "the cluster cannot get this image: $(cut -c1-400 <<<"$bad"). Check IMAGE_REGISTRY, IMAGE_PULL_SECRET and the image in images.conf, or leave that app out. $([[ "$LEGACY" == pending ]] && echo "The old Hub was not touched" || echo "Nothing was installed")"
+  if [[ "$phase" == Succeeded ]]; then ok "the cluster can get the ${#imgs[@]} new image(s)"
+  else warn "the images could not be checked beforehand (${phase:-no pod})"; fi
 }
 
 # May this user do what the installer does? Prints what is missing; 0 = all allowed

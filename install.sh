@@ -35,7 +35,7 @@ ${C_BOLD}Install${C_RESET}
   install             Install. Run again to apply changed settings, upgrade or repair.
                       The first time it asks a few questions and saves the answers in install.conf.
                       In a namespace with OpenLegacy Hub 3.x it upgrades that Hub and keeps its data.
-  add APP...          Add apps, e.g.:  add ol-spec ol-coreiq
+  add APP...          Add apps, e.g.:  add ol-next ol-coreiq
   remove APP...       Remove apps (data kept). With --purge their data is deleted too.
   activate-license F  Add or replace the master licence, e.g.:  activate-license master-license.jwt
 
@@ -481,6 +481,14 @@ ask_missing_settings() {
   fi
 }
 
+check_new_images() {   # check_new_images <app>...: the Hub, what runs next to it, and these apps
+  local a imgs=("$IMAGE_HUB")
+  [[ "$BUNDLED_DB" != true || "$LEGACY_POSTGRES" == true ]] || imgs+=("$IMAGE_POSTGRES")
+  [[ "$KC_MODE" != bundled ]] || imgs+=("$IMAGE_KEYCLOAK")
+  for a in "$@"; do imgs+=("$(app_image "$a")"); done
+  check_images "${imgs[@]}"
+}
+
 do_install() {
   (( ${#CMD_ARGS[@]} == 0 )) || die "install takes no arguments ('${CMD_ARGS[*]}'). To add apps: ./install.sh add ${CMD_ARGS[*]}"
   set_title "Installing OpenLegacy Hub"
@@ -503,6 +511,7 @@ do_install() {
   fi
   write_global_values
   [[ "$DRY_RUN" == true ]] || network_policies
+  [[ "$DRY_RUN" == true || "$upgrading" == true ]] || { CHECKED_IMAGES=true; spin "getting the images" check_new_images "${SELECTED_APPS[@]}" || exit 1; }
 
   step "PostgreSQL"
   if [[ "$BUNDLED_DB" != true ]]; then
@@ -520,6 +529,8 @@ do_install() {
   fi
 
   if [[ "$upgrading" == true && "$DRY_RUN" != true ]]; then
+    if [[ "$KC_MODE" == external ]]; then keycloak_external; fi      # while the old Hub still runs
+    CHECKED_IMAGES=true; spin "getting the new images" check_new_images "${SELECTED_APPS[@]}" || exit 1
     step "The old Hub: stop, back up, copy its files"
     legacy_stop_hub
     spin "backing up the database" legacy_backup || exit 1
@@ -528,7 +539,8 @@ do_install() {
 
   step "Keycloak"
   case $KC_MODE in
-    external) [[ "$DRY_RUN" == true ]] || keycloak_external ;;
+    external) if [[ "$upgrading" == true ]]; then info "your own Keycloak stays as it is"
+              elif [[ "$DRY_RUN" != true ]]; then keycloak_external; fi ;;
     existing) info "the Keycloak of the 3.x install stays as it is" ;;
     *) [[ "$DRY_RUN" == true ]] || db_prepare
        helm_up keycloak "$ROOT/charts/ol-keycloak" --set-string "image=$IMAGE_KEYCLOAK" ;;
@@ -563,7 +575,7 @@ summary() {
   local a pw
   section "Done"
   printf '\n  Open %shttps://%s%s and sign in' "$C_BOLD" "$HUB_HOST" "$C_RESET"
-  if [[ "$KC_MODE" == existing ]]; then printf ' with the users you had before.\n'
+  if [[ "$LEGACY" != no ]]; then printf ' with the users you had before.\n'
   else printf ':\n      user      %s\n      password  %s\n' "$HUB_ADMIN_USER" "$(interactive && echo "$(secret_value ol-hub-admin-user password)" || echo '(./install.sh credentials)')"; fi
   printf '\n  Keycloak admin console:  %s/admin\n' "$KC_PUBLIC"
   if (( ${#SELECTED_APPS[@]} )); then
@@ -587,7 +599,7 @@ summary() {
 
 finish_offers() {
   interactive || return 0
-  if [[ "$KC_MODE" != existing && ! -f "$CRED_FILE" ]]; then
+  if [[ "$LEGACY" == no && ! -f "$CRED_FILE" ]]; then
     printf '  %sSave the passwords%s: every password and address goes into one encrypted file,\n' "$C_BOLD" "$C_RESET"
     echo "  $(basename "$CRED_FILE") in this folder."
     save_cred_file
@@ -614,6 +626,7 @@ do_add() {
   info "Installed:  $(app_names "${INSTALLED_APPS[*]}")"
   [[ "$DRY_RUN" == true ]] || spin "asking the cluster whether it accepts the install" check_cluster_rules || exit 1
   confirm "Proceed?" || stop_here
+  [[ "$DRY_RUN" == true ]] || { CHECKED_IMAGES=true; spin "getting the images" check_images $(for a in "${new[@]}"; do app_image "$a"; done) || exit 1; }
   STEPS=4
   step "Secrets"
   [[ "$DRY_RUN" == true ]] || ensure_all_secrets      # creates only the new apps' secrets
@@ -896,7 +909,10 @@ on_exit() {
   tty_restore
   for j in $(jobs -p); do kill "$j" 2>/dev/null; done   # helm marks its release as failed, so a re-run can go on
   wait 2>/dev/null
-  if [[ -n "${NAMESPACE:-}" ]]; then psql_pod_down; fi
+  if [[ -n "${NAMESPACE:-}" ]]; then
+    psql_pod_down
+    [[ "${CHECKED_IMAGES:-false}" != true ]] || oc -n "$NAMESPACE" delete pod "ol-check-images-$$" --wait=false --ignore-not-found >/dev/null 2>&1
+  fi
   (( rc != 0 )) || exit 0
   case $CMD in install|add|remove|activate-license|create-tenant) ;; *) exit $rc ;; esac
   (( STEP > 0 )) || exit $rc     # nothing was started yet: the message above says it all

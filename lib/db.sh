@@ -33,7 +33,7 @@ psql_pod_up() {
       containers:[{name:"psql", image:$img, command:["sleep","7200"],
         securityContext:{allowPrivilegeEscalation:false, capabilities:{drop:["ALL"]}},
         resources:{requests:{cpu:"10m",memory:"32Mi"},limits:({memory:"256Mi"} + (if $cpu=="" then {} else {cpu:$cpu} end))},
-        env:(if $ssl=="true" then [{name:"PGSSLMODE",value:"require"}] else [] end),
+        env:[{name:"PGSSLMODE",value:(if $ssl=="true" then "require" else "disable" end)}],
         envFrom:[{secretRef:{name:"ol-db"}}]}]}}')
   oc -n "$NAMESPACE" create -f - <<<"$spec" >/dev/null || return 1
   mkdir -p "$GEN"; : > "$(psql_pod_flag)"
@@ -62,16 +62,17 @@ psql_stdin() {   # psql_stdin [extra psql args] < file.sql
 
 psql_c() { printf '%s\n' "$1" | psql_stdin; }
 
-# A dump of the whole database, compressed -> file
-db_dump() {   # db_dump <file>
+# A dump of the database, compressed -> file
+db_dump() {   # db_dump <file> [extra pg_dump args]
+  local f=$1; shift
   # shellcheck disable=SC2016
   if [[ "$BUNDLED_DB" == true ]]; then
     oc -n "$NAMESPACE" exec deploy/hub-enterprise-postgres -- \
-      bash -c 'set -o pipefail; PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U "$POSTGRES_USER" -d "$1" | gzip' pg_dump "$DB_NAME" > "$1"
+      bash -c 'set -o pipefail; PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h 127.0.0.1 -U "$POSTGRES_USER" -d "$@" | gzip' pg_dump "$DB_NAME" "$@" > "$f"
   else
     psql_pod_up || return 1
     oc -n "$NAMESPACE" exec "$PSQL_POD" -- \
-      bash -c 'set -o pipefail; PGPASSWORD="$OL_DB_PASSWORD" pg_dump -h "$OL_DB_HOST" -p "$OL_DB_PORT" -U "$OL_DB_USER" -d "$OL_DB_NAME" | gzip' > "$1"
+      bash -c 'set -o pipefail; PGPASSWORD="$OL_DB_PASSWORD" pg_dump -h "$OL_DB_HOST" -p "$OL_DB_PORT" -U "$OL_DB_USER" -d "$OL_DB_NAME" "$@" | gzip' pg_dump "$@" > "$f"
   fi
 }
 
@@ -83,6 +84,11 @@ db_check_external() {
     || '|' || coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false)
     || '|' || coalesce((SELECT has_schema_privilege(oid, 'CREATE') FROM pg_namespace WHERE nspname = 'public'), false)
     || '|' || EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm');"
+  if ! out=$(psql_c "$sql" 2>&1) && [[ "$LEGACY" != no && "$DB_SSL" != true ]] && grep -qE 'no encryption|SSL off|SSL is required|nsecure' <<<"$out"; then
+    info "the database accepts only encrypted connections: 4.x uses them too (DB_SSL=true)"
+    DB_SSL=true; printf true | secret_set ol-db OL_DB_FORCE_SSL; write_global_values
+    psql_pod_down; PSQL_POD+=-tls      # a new pod: the old one still has to go
+  fi
   if ! out=$(psql_c "$sql" 2>&1); then
     out=$(grep -v '^$' <<<"$out" | grep -v 'command terminated' | tail -2 | tr '\n' ' ')
     case $out in
@@ -98,6 +104,11 @@ db_check_external() {
   [[ "$trgm" == t* ]] || die "the PostgreSQL server has no extension pg_trgm, which OL-Integration needs: install the server's contrib package (postgresql-contrib)"
   ok "external database answers: PostgreSQL $((ver / 10000)), $([[ "$ssl" == t* ]] && echo "encrypted" || echo "not encrypted"), user '$DB_USER' has the rights it needs"
   [[ "$DB_SSL" != true ]] || db_check_certificate
+  if [[ "$LEGACY" == pending && "$UPGRADE_BACKUP" == true ]]; then
+    out=$(oc -n "$NAMESPACE" exec "$PSQL_POD" -- pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -1 || true)
+    (( ver / 10000 <= ${out:-99} )) || die "your PostgreSQL $((ver / 10000)) is newer than the tools that make the backup ($out). Set IMAGE_POSTGRES to a PostgreSQL $((ver / 10000)) image, or make your own backup and set UPGRADE_BACKUP=false"
+  fi
+  (( ver / 10000 >= 14 )) || die "PostgreSQL $((ver / 10000)) is too old: 14 is the oldest that Keycloak and the Hub run on. Upgrade the database first"
   (( ver / 10000 >= 17 )) || warn "OpenLegacy is tested with PostgreSQL 17; this is $((ver / 10000))"
 }
 

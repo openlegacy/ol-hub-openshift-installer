@@ -6,6 +6,10 @@
 # same Service name "hub-enterprise", and OL-Integration (the designer and the APIs, part of the Hub in 3.x) is added
 # with the files of the old Hub. The old release must therefore stay: never `helm uninstall` it.
 #
+# A 3.x Hub can also use your own PostgreSQL (3.x: DB_PROVISIONED=true) and your own Keycloak (hubEnterprise.env in the
+# 3.x values). Both are found in its secret and used on. Your Keycloak is only read, and is checked before the old Hub
+# stops. 3.x always installs a Keycloak of its own too: when the Hub does not use it, it is left as it is.
+#
 # LEGACY = no       no 3.x release in the namespace
 #          pending  a 3.x release that is not (completely) upgraded: ./install.sh upgrades it, also after an interruption
 #          done     upgraded; its PostgreSQL / Keycloak are still used
@@ -32,16 +36,20 @@ legacy_settings() {
   local h r
   h=$(legacy_value KEYCLOAK_MANAGEMENT_CLIENT_ID)
   [[ -z "$h" || "$h" == hub-client ]] || die "the 3.x Hub uses Keycloak client '$h' instead of hub-client: 4.x expects hub-client. Contact OpenLegacy before upgrading"
-  if exists_deploy hub-enterprise-postgres; then
+  if [[ -n "$(secret_value ol-db OL_DB_HOST)" ]] && exists_deploy ol-hub; then      # 4.x is there: its own settings count
+    if [[ "$DB_HOST" == hub-enterprise-postgres ]]; then LEGACY_POSTGRES=true; DB_MODE=bundled
+    else DB_MODE=external; [[ "$(secret_value ol-db OL_DB_FORCE_SSL)" != true ]] || DB_SSL=true; fi
+  elif exists_deploy hub-enterprise-postgres && [[ "$(legacy_value OL_DB_HOST)" =~ ^(hub-enterprise-postgres(\..*)?)?$ ]]; then
     LEGACY_POSTGRES=true; DB_MODE=bundled
     DB_NAME=$(legacy_value OL_DB_NAME); DB_USER=$(legacy_value OL_DB_USER); DB_PORT=5432
     : "${DB_NAME:=postgres}" "${DB_USER:=postgres}"
   else
     DB_MODE=external
     DB_HOST=$(legacy_value OL_DB_HOST); DB_PORT=$(legacy_value OL_DB_PORT)
-    DB_NAME=$(legacy_value OL_DB_NAME); DB_USER=$(legacy_value OL_DB_USER); DB_PASSWORD=$(legacy_value OL_DB_PASSWORD)
+    DB_NAME=$(legacy_value OL_DB_NAME); DB_USER=$(legacy_value OL_DB_USER)
+    [[ -n "$DB_PASSWORD" || -n "$(secret_value ol-db OL_DB_PASSWORD)" ]] || DB_PASSWORD=$(legacy_value OL_DB_PASSWORD)
     : "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}"
-    [[ "$(legacy_value OL_DB_FORCE_SSL)" != true ]] || DB_SSL=true
+    [[ "$(legacy_value OL_DB_FORCE_SSL)" != true && "$(secret_value ol-db OL_DB_FORCE_SSL)" != true && -z "$DB_SSL_CA_FILE" ]] || DB_SSL=true
     [[ -n "$DB_HOST" ]] || die "cannot read the database address of the 3.x install (secret hub-enterprise, OL_DB_HOST)"
   fi
 
@@ -49,13 +57,22 @@ legacy_settings() {
   local now; now=$(hub_values)
   if [[ -z "$KEYCLOAK_URL" ]]; then
     h=$(url_host "$(legacy_value AUTH_DOMAIN)")
-    if exists_deploy hub-enterprise-keycloak; then
+    if legacy_own_keycloak; then
       LEGACY_KEYCLOAK=true
       : "${KEYCLOAK_HOST:=$(jq -r '.global.keycloakHost // empty' <<<"$now")}"
       [[ -n "$KEYCLOAK_HOST" ]] || KEYCLOAK_HOST=$(legacy_host Keycloak "$h" hub-enterprise-keycloak /auth/realms/ol-hub)
     else
       [[ -n "$h" ]] || die "cannot read the Keycloak address of the 3.x install (secret hub-enterprise, AUTH_DOMAIN). Set KEYCLOAK_URL"
+      r=$(legacy_value HUB_IAM_URL)
+      [[ -z "$r" || "${r%/}" =~ ^https?://[^/]+/auth/realms/ol-hub$ ]] ||
+        die "the 3.x Hub signs in at $r. 4.x needs realm ol-hub under /auth (https://<host>/auth/realms/ol-hub). Nothing was changed; contact OpenLegacy before upgrading"
       KEYCLOAK_URL="https://$h/auth"
+      # the address the pods use, when it is another one
+      r=$(legacy_value KEYCLOAK_BASE_URL)
+      if [[ -z "$KEYCLOAK_INTERNAL_URL" && "$(url_host "$r")" != "$h" ]]; then
+        if [[ "$r" == https://* ]]; then KEYCLOAK_INTERNAL_URL="https://$(url_host "$r")/auth"
+        else info "The 3.x Hub calls Keycloak at $r. 4.x calls it over https only: at $KEYCLOAK_URL (or set KEYCLOAK_INTERNAL_URL)"; fi
+      fi
     fi
   fi
 
@@ -63,6 +80,13 @@ legacy_settings() {
   : "${HUB_HOST:=$(jq -r '.global.hubHost // empty' <<<"$now")}"
   [[ -n "$HUB_HOST" ]] || HUB_HOST=$(legacy_host "The Hub" "$(url_host "$(legacy_value OL_HUB_URL)")" hub-enterprise /health)
   LEGACY_ROUTE=$(legacy_routes hub-enterprise | awk -v h="$HUB_HOST" '$2 == h {print $1; exit}')
+}
+
+# Does the 3.x Hub use the Keycloak that 3.x installed? That one is always there, also next to your own Keycloak.
+legacy_own_keycloak() {
+  exists_deploy hub-enterprise-keycloak || return 1
+  local h; h=$(url_host "$(legacy_value KEYCLOAK_BASE_URL)"); h=${h%%:*}
+  [[ -z "$h" || "$h" =~ ^hub-enterprise-keycloak(\..*)?$ ]] || legacy_routes hub-enterprise-keycloak | cut -d' ' -f2 | grep -qxF -- "$h"
 }
 
 legacy_routes() {   # legacy_routes <service> -> "name host" of each Route to it
@@ -99,11 +123,58 @@ legacy_plan() {
   else echo "             2. (no database backup: UPGRADE_BACKUP=false)"; fi
   echo "             3. Copy its files, update the database"
   echo "             4. Start the new Hub at the same address, then the apps"
-  if [[ "$KC_MODE" == existing ]]; then
-    info "Not changed: Keycloak (realm, users, sign-in), PostgreSQL, the licence, the encryption keys, the API keys"
-  else
-    info "Not changed: your Keycloak, the licence, the encryption keys, the API keys"
-  fi
+  info "Not changed: $([[ "$KC_MODE" == external ]] && echo "your own Keycloak" || echo "Keycloak") (realm, users, sign-in), the licence, the encryption keys, the API keys"
+  if [[ "$LEGACY_POSTGRES" == true ]]; then info "PostgreSQL stays as it is; only the Hub's tables are updated"
+  else info "Your own PostgreSQL: only the Hub's schemas are updated; other schemas in it are not touched"; fi
+}
+
+# Your own database can hold more than the Hub. -> LEGACY_FOREIGN: pg_dump arguments that leave the rest out of the
+# backup, so that going back to 3.x never touches it. LEGACY_FOREIGN_NAMES: the same, to show.
+LEGACY_FOREIGN=(); LEGACY_FOREIGN_NAMES=""
+legacy_hub_schemas() {   # -> pattern of the schema names the Hub and its apps use
+  local uuid='[0-9a-f]{8}(_[0-9a-f]{4}){3}_[0-9a-f]{12}'
+  printf '%s' "audit|auth|metering|notifications|operational|solution_center|flags_router|grafana|data_$uuid|olcode(_$uuid|_mcp)?|olterminal_$uuid|(mcp_)?termiq(_$uuid)?"
+}
+
+# Views and foreign keys of your own that use the Hub's tables -> names. Replacing the Hub's schemas would remove them.
+legacy_dependents() {
+  [[ "$BUNDLED_DB" != true ]] || return 0
+  local own; own="$(legacy_hub_schemas)|keycloak"
+  psql_c "WITH dep AS (
+      SELECT v.relnamespace AS ns, v.relname AS name, t.relnamespace AS used FROM pg_depend d
+        JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid JOIN pg_class v ON v.oid = r.ev_class
+        JOIN pg_class t ON d.refclassid = 'pg_class'::regclass AND t.oid = d.refobjid
+      UNION SELECT f.relnamespace, f.relname, t.relnamespace FROM pg_constraint c
+        JOIN pg_class f ON f.oid = c.conrelid JOIN pg_class t ON t.oid = c.confrelid WHERE c.contype = 'f')
+    SELECT DISTINCT n.nspname || '.' || name FROM dep JOIN pg_namespace n ON n.oid = ns JOIN pg_namespace u ON u.oid = used
+    WHERE u.nspname ~ '^($own)\$' AND n.nspname !~ '^($own|pg_.*|information_schema)\$' ORDER BY 1;" | tr '\n' ' '
+}
+
+# 3.x connects to your own PostgreSQL without encryption, unless its secret says OL_DB_FORCE_SSL. When the database was closed for that
+# after the upgrade, 3.x could not start: say so while 4.x still runs.
+legacy_db_reachable() {
+  local out
+  [[ "$BUNDLED_DB" != true && "$(secret_value hub-enterprise OL_DB_FORCE_SSL)" != true ]] || return 0
+  psql_pod_up || die "cannot reach the external database: no helper pod"
+  # shellcheck disable=SC2016
+  out=$(oc -n "$NAMESPACE" exec "$PSQL_POD" -- sh -c 'PGSSLMODE=disable PGPASSWORD="$OL_DB_PASSWORD" PGCONNECT_TIMEOUT=15 psql -h "$OL_DB_HOST" \
+    -p "$OL_DB_PORT" -U "$OL_DB_USER" -d "$OL_DB_NAME" -Atc "select 1"' 2>&1) && return 0
+  die "Hub 3.x connects to your PostgreSQL without encryption, and the database refuses that now. Allow it for user '$DB_USER' (pg_hba.conf, or your cloud's setting) until you are on 4.x again, then run this again. Nothing was changed ($(grep -v '^$' <<<"$out" | grep -v 'command terminated' | tail -1 | cut -c1-200))"
+}
+
+legacy_foreign() {
+  LEGACY_FOREIGN=(); LEGACY_FOREIGN_NAMES=""
+  [[ "$BUNDLED_DB" != true ]] || return 0
+  local rows kind name own; own=$(legacy_hub_schemas)
+  [[ "$LEGACY_KEYCLOAK" != true ]] || own="$own|keycloak"
+  rows=$(psql_c "SELECT 'n ' || nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('information_schema','public') AND nspname !~ '^($own)\$'
+    UNION ALL SELECT 'T ' || relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p','v','m','S','f') AND relname !~ '^flyway_schema_history'
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = pg_class.oid AND d.deptype = 'e') ORDER BY 1;") || return 1
+  while read -r kind name; do
+    [[ -n "$name" ]] || continue
+    if [[ "$kind" == n ]]; then LEGACY_FOREIGN+=("--exclude-schema=\"$name\""); LEGACY_FOREIGN_NAMES+=" $name"
+    else LEGACY_FOREIGN+=("--exclude-table=public.\"$name\""); LEGACY_FOREIGN_NAMES+=" public.$name"; fi
+  done <<<"$rows"
 }
 
 # A compressed dump, checked before anything is changed
@@ -117,10 +188,14 @@ legacy_backup() {
   f="$GEN/backup-3x-$NAMESPACE-$(date +%Y%m%d-%H%M%S).sql.gz"
   mkdir -p "$GEN"
   ( umask 077; : > "$f" )
-  if ! db_dump "$f" || ! gzip -t "$f" 2>/dev/null || ! gzip -dc "$f" | tail -5 | grep -q 'PostgreSQL database dump complete'; then
+  legacy_foreign || { rm -f "$f"; die "cannot list the schemas of the database"; }
+  if ! db_dump "$f" "${LEGACY_FOREIGN[@]}" || ! gzip -t "$f" 2>/dev/null || ! gzip -dc "$f" | tail -5 | grep -q 'PostgreSQL database dump complete'; then
     rm -f "$f"; die "the database backup failed. Fix the cause, or make your own backup and set UPGRADE_BACKUP=false"
   fi
   ok "database backup: ${f#"$ROOT"/} ($(du -h "$f" | cut -f1))"
+  [[ -z "$LEGACY_FOREIGN_NAMES" ]] || info "not the Hub's, so not in the backup and not touched:$LEGACY_FOREIGN_NAMES"
+  f=$(legacy_dependents || true)
+  [[ -z "$f" ]] || warn "of your own, but built on the Hub's tables: ${f% }. If the database update stops at one of them, drop it, run the installer again, and create it again afterwards"
 }
 
 # The keys the stored data needs, copied inside the cluster from the old secret (never over a value that is there)
@@ -136,6 +211,14 @@ legacy_carry_secrets() {
   secret_add_missing ol-hub-secrets "$tmp/hub.json"
   jq '.data | with_entries(select(.key == "OL_DB_PASSWORD"))' "$tmp/old.json" > "$tmp/db.json"
   secret_add_missing ol-db "$tmp/db.json"
+  # an earlier try stopped before 4.x was there: what you corrected in the 3.x Hub since then counts, but never
+  # over a password or client secret that was given to this installer
+  if [[ "$LEGACY" == pending ]] && ! exists_deploy ol-hub; then
+    for k in ol-hub-secrets:hub ol-db:db; do
+      jq --arg given "$(secret_note "${k%:*}" "$SECRET_GIVEN")" '{data:del(.[$given])}' "$tmp/${k#*:}.json" > "$tmp/p.json"
+      oc -n "$NAMESPACE" patch secret "${k%:*}" --type=merge --patch-file "$tmp/p.json" >/dev/null || { rm -rf "$tmp"; die "could not update secret ${k%:*}"; }
+    done
+  fi
   # what an administrator added to the old Hub and 4.x does not get by itself
   k=$(jq -r '{OL_TOKEN_REVOCATION_ENABLED:"false", OL_PREMIUM_CLASSIFICATION_MODE:"ENFORCE", OL_FLOW_TEST_CASE_HISTORY_LIMIT:""} as $default
       | .data | to_entries[] | select($default[.key] == null or (.value | @base64d) != $default[.key]) | .key' "$tmp/old.json" \
@@ -144,6 +227,21 @@ legacy_carry_secrets() {
   rm -rf "$tmp"
 }
 
+# Your own PostgreSQL got a new password: the parts of 3.x keep their own copy of it (secrets hub-enterprise and
+# hub-enterprise-keycloak). Keycloak needs it now, the old Hub on the way back.
+legacy_new_db_password() {
+  [[ "$BUNDLED_DB" != true ]] || return 0
+  local s k tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
+  secret_value ol-db OL_DB_PASSWORD > "$tmp/pw"
+  for s in hub-enterprise:OL_DB_PASSWORD hub-enterprise-keycloak:KC_DB_PASSWORD hub-enterprise-keycloak:DB_PASSWORD; do
+    k=${s#*:}; s=${s%%:*}
+    [[ -n "$(secret_value "$s" "$k")" && "$(secret_value "$s" "$k")" != "$(cat "$tmp/pw")" ]] || continue
+    secret_set "$s" "$k" < "$tmp/pw" && LEGACY_DB_PASSWORD_SET=true
+  done
+  rm -rf "$tmp"
+}
+
+LEGACY_DB_PASSWORD_SET=false
 LEGACY_STOPPED=false; LEGACY_REPLICAS=1     # on_exit starts it again while the database is still 3.x
 legacy_stop_hub() {
   LEGACY_REPLICAS=$(oc -n "$NAMESPACE" get deploy hub-enterprise -o jsonpath='{.spec.replicas}' 2>/dev/null || true)
@@ -238,6 +336,9 @@ rollback_3x() {   # rollback_3x <file>
   gzip -t "$f" 2>/dev/null && gzip -dc "$f" | tail -5 | grep -q 'PostgreSQL database dump complete' || die "$f is not a complete backup made by the upgrade (generated/backup-3x-...sql.gz)"
   mapfile -t schemas < <(gzip -dc "$f" | sed -n 's/^CREATE SCHEMA "\{0,1\}\([a-z0-9_]*\)"\{0,1\};$/\1/p')
   in_list operational "${schemas[@]}" || die "$f does not hold the Hub's database"
+  a=$(legacy_dependents) || die "cannot read the database"
+  [[ -z "$a" ]] || die "these are your own, but use the Hub's tables, and would be lost: ${a% }. Save their definitions (pg_dump), drop them, run this again, and create them again afterwards. Nothing was changed"
+  legacy_db_reachable
   section "Back to 3.x"
   info "Namespace:  $NAMESPACE"
   info "Backup:     $(basename "$f")"
@@ -276,7 +377,12 @@ rollback_3x() {   # rollback_3x <file>
   rev=$(releases_json | jq -r --arg r "$LEGACY_RELEASE" '.[] | select(.name == $r) | .revision')
   # brings back the Service of 3.x and starts the old Hub and Keycloak
   helm -n "$NAMESPACE" rollback "$LEGACY_RELEASE" "$rev" --force-conflicts >/dev/null || die "helm could not start the 3.x release again (helm -n $NAMESPACE rollback $LEGACY_RELEASE $rev --force-conflicts)"
+  legacy_new_db_password      # Helm brought back the password of then
+  if [[ "$LEGACY_DB_PASSWORD_SET" == true ]]; then
+    for r in hub-enterprise-keycloak hub-enterprise; do ! exists_deploy "$r" || oc -n "$NAMESPACE" rollout restart "deploy/$r" >/dev/null; done
+  fi
   for r in hub-enterprise-keycloak hub-enterprise; do
+    [[ "$r" != hub-enterprise-keycloak || "$LEGACY_KEYCLOAK" == true ]] || continue      # the Hub does not use it
     ! exists_deploy "$r" || { oc -n "$NAMESPACE" scale deploy "$r" --replicas=1 >/dev/null; wait_ready "$r" "$([[ $r == hub-enterprise ]] && echo 'OpenLegacy Hub 3.x' || echo Keycloak)"; }
   done
   ok "OpenLegacy Hub 3.x is back: https://$HUB_HOST"

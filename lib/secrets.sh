@@ -95,6 +95,9 @@ repair_dataiq_key() {
   rm -rf "$tmp"
 }
 
+SECRET_GIVEN=openlegacy.com/given-by-user      # annotation: this key was given to the installer (DB_PASSWORD, KEYCLOAK_CLIENT_SECRET)
+secret_given() { oc -n "$NAMESPACE" annotate secret "$1" "$SECRET_GIVEN=$2" --overwrite >/dev/null; }
+
 # Every secret the selected install needs
 ensure_all_secrets() {
   SECRETS_KEPT=0
@@ -104,10 +107,12 @@ ensure_all_secrets() {
   # One DB secret for everything: the same OL_DB_* names are read by the Hub and every app (envFrom)
   ensure_secret ol-db OL_DB_TYPE=postgres OL_DB_HOST="$DB_HOST" OL_DB_PORT="$DB_PORT" OL_DB_NAME="$DB_NAME" \
     OL_DB_USER="$DB_USER" OL_DB_PASSWORD="$dbpw"
+  [[ -z "$DB_PASSWORD" || "$DB_MODE" != external || "$LEGACY" != pending || "$DB_PASSWORD" == "$(legacy_value OL_DB_PASSWORD)" ]] || secret_given ol-db OL_DB_PASSWORD
   DB_ACCESS_CHANGED=false      # a new password or TLS setting: the running pods read it only at start
   if [[ "$DB_MODE" == external && -n "$DB_PASSWORD" && "$(secret_value ol-db OL_DB_PASSWORD)" != "$DB_PASSWORD" ]]; then
     printf '%s' "$DB_PASSWORD" | secret_set ol-db OL_DB_PASSWORD; DB_ACCESS_CHANGED=true
     ok "secret/ol-db: the new DB_PASSWORD"
+    [[ "$LEGACY" != done ]] || legacy_new_db_password
   fi
   if [[ "$(secret_value ol-db OL_DB_FORCE_SSL)" != "$DB_SSL" ]] &&
      [[ "$DB_SSL" != false || -n "$(secret_value ol-db OL_DB_FORCE_SSL)" ]]; then
@@ -120,6 +125,7 @@ ensure_all_secrets() {
   # Hub secrets; KEYCLOAK_MANAGEMENT_CLIENT_SECRET is also the realm's hub-client secret
   ensure_secret ol-hub-secrets OL_HUB_ENCRYPT_SECRET=@alnum:32 OL_HUB_PK_API_KEY_SIGN=@pksign \
     OL_INTERNAL_SERVICE_SECRET=@hex:32 "KEYCLOAK_MANAGEMENT_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:-@alnum:32}"
+  [[ -z "$KEYCLOAK_CLIENT_SECRET" || "$LEGACY" != pending ]] || secret_given ol-hub-secrets KEYCLOAK_MANAGEMENT_CLIENT_SECRET
   if [[ -n "$KEYCLOAK_CLIENT_SECRET" && "$(secret_value ol-hub-secrets KEYCLOAK_MANAGEMENT_CLIENT_SECRET)" != "$KEYCLOAK_CLIENT_SECRET" ]]; then
     printf '%s' "$KEYCLOAK_CLIENT_SECRET" | secret_set ol-hub-secrets KEYCLOAK_MANAGEMENT_CLIENT_SECRET
     ok "secret/ol-hub-secrets: the new KEYCLOAK_CLIENT_SECRET"
@@ -130,7 +136,7 @@ ensure_all_secrets() {
   if [[ "$(integration_rbac)" == hub ]]; then ensure_integration_app_key; fi
   # A Keycloak taken over from 3.x has its own administrator and its own password for user ol-hub: no invented ones
   if [[ "$KC_MODE" == bundled ]]; then ensure_secret ol-keycloak-admin username=admin password=@alnum:24; fi
-  if [[ "$KC_MODE" != existing ]]; then
+  if [[ "$LEGACY" == no ]]; then
     ensure_secret ol-hub-admin-user username="$HUB_ADMIN_USER" password=@alnum:20
     if [[ "$(secret_value ol-hub-admin-user username)" != "$HUB_ADMIN_USER" ]]; then   # installs made before the fixed admin
       oc -n "$NAMESPACE" patch secret ol-hub-admin-user --type=merge -p "{\"stringData\":{\"username\":\"$HUB_ADMIN_USER\"}}" >/dev/null

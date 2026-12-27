@@ -4,6 +4,10 @@ Installs the OpenLegacy Hub and any of its apps into one OpenShift namespace, up
 runs there, and is the day-to-day tool afterwards. You answer a few questions; everything else is derived from the
 cluster or generated. It looks and works like the docker-compose installer.
 
+**New here? Open [`guide.html`](guide.html) in a browser.** You say what you have (new or 3.x, your own PostgreSQL, Keycloak or registry,
+which apps), and it shows what each team prepares, the settings file, the commands, and what happens. It works offline. This README has
+every detail.
+
 ```sh
 oc login https://api.<cluster>:6443      # copy the command from the web console: your name > Copy login command
 ./install.sh                             # a menu: Install, Status, Passwords, Add apps, ...
@@ -40,7 +44,8 @@ Contents: [Requirements](#requirements) · [How to install](#how-to-install) · 
 | Files | the master-licence key from OpenLegacy, saved as a file (`*.jwt`). It can also be given later, in the Hub |
 
 Before it changes anything, the installer checks the tools, the login, your permissions in the namespace, the storage
-class, the quotas and security rules of the cluster, and your own database or Keycloak when you use one.
+class, the quotas and security rules of the cluster, that the cluster can get every image, and your own database or Keycloak
+when you use one.
 
 ### Cluster
 
@@ -57,7 +62,7 @@ class, the quotas and security rules of the cluster, and your own database or Ke
 
 These figures are what the charts **request** from the scheduler (guaranteed) and the memory **limit** each pod
 may grow to. No CPU limits are set (unless a quota of the namespace demands them), because the JVMs need short CPU bursts at start-up. The "idle" column was
-measured on a working install with all apps (cluster07, namespace `ol-hub`, 2026-10-21).
+measured on a working install with all apps.
 
 | Footprint | CPU request | Memory request | Memory limit | Persistent storage | Idle memory (measured) |
 |---|---|---|---|---|---|
@@ -90,10 +95,10 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | ol-appiq | `appiq:1.3.7-onprem-embedded-fix` | ol-integration | 100m | 768 Mi / 2 Gi | – | 390 Mi | – |
 | ol-next | `ol-next:1.11.1-onprem` | – | 100m | 768 Mi / 1.5 Gi | – (emptyDir) | 320 Mi | – |
 | ol-agent-runtime | none public: set `IMAGE_OL_AGENT_RUNTIME` | – | 100m | 512 Mi / 2 Gi | – (emptyDir) | – | – |
-| ol-spec | `olspec:1.0.1-onprem` | ol-agent-runtime for AI runs (optional) | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
+| ol-spec | `olspec:1.0.1-onprem` (not in the public registry on 2026-12-27: ask OpenLegacy first) | ol-agent-runtime for AI runs (optional) | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
 | ol-code | `ol-code:3.0.55-onprem` | – | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 280 Mi | yes |
 | ol-terminal | `ol-terminal:2.0.34-onprem` | – | 100m | 512 Mi / 2 Gi | 5 Gi PVC | 370 Mi | yes |
-| ol-coreiq | `coreiq:1.7.11-onprem.71e493e` | – | 100m | 512 Mi / 1.5 Gi | – | 600 Mi | – |
+| ol-coreiq | `coreiq:1.7.11-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 600 Mi | – |
 | ol-atomiq | `atomiq:4.0.1-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
 
 Every app stores its data in the shared PostgreSQL database, and a PVC holds only local files (keys, uploads,
@@ -159,8 +164,44 @@ everything:
 ./install.sh install -n <namespace of 3.x>
 ```
 
-It reads the addresses, the database and Keycloak from the 3.x install, shows the plan, and asks before it starts.
-The Hub does not answer from step 1 until step 4 is done; plan 10–15 minutes, plus the time for the backup.
+It reads the addresses, the database and Keycloak from the 3.x install, checks them, shows the plan, and asks before it
+starts. You do not repeat any 3.x setting: your own PostgreSQL or Keycloak is found and used on.
+
+**Try it first, without changing anything:** `./install.sh install -n <namespace of 3.x> --dry-run -y` shows the plan with the
+addresses it found.
+
+### What happens to your PostgreSQL and your Keycloak
+
+| In 3.x you use | PostgreSQL | Keycloak |
+|---|---|---|
+| Everything from 3.x (bundled) | Stays in the 3.x release with its volume. Only the Hub's tables are updated | Stays in the 3.x release. The realm is not changed |
+| **Your own PostgreSQL** | Same server, database and user. Only the Hub's schemas are updated. Other schemas and tables in that database are not touched, not backed up, and not replaced when you go back | (as in the other rows) |
+| **Your own Keycloak** | (as in the other rows) | Used on at the same address, with the same realm and secret. It is only read, never changed. The Keycloak that 3.x always installs next to it stays, unused |
+
+Before the old Hub is stopped, the installer checks from inside the cluster:
+
+- **your own PostgreSQL**: it answers, version 14 or newer (tested with 17), the user owns the database (or may create schemas in it and in
+  `public`), extension `pg_trgm` is available, and the certificate is trusted when the connection is encrypted;
+- **your own Keycloak**: the new pods can reach it, realm `ol-hub` answers under `/auth`, and client `hub-client` signs in with the
+  secret the 3.x Hub has;
+- **the images**: each new image is pulled once, so a wrong registry, password or tag shows now. It also makes the interruption shorter.
+
+If one of them fails, it says what to correct and stops. The old Hub keeps running.
+
+- **Encrypted database connection.** 3.x encrypts only with `OL_DB_FORCE_SSL=true`, and 4.x keeps the setting. When the server accepts
+  only encrypted connections, it is switched on by itself. A certificate from a private CA needs `DB_SSL_CA_FILE=<file.pem>` in
+  `install.conf`; the installer says so.
+- **Outgoing network rules.** Rules that name only the 3.x pods do not cover the new ones: open the way to your PostgreSQL and Keycloak
+  for all pods of the namespace.
+- **Views of your own on the Hub's tables** (reports) can stop the database update, and would be lost on the way back. The installer
+  names them; drop them for the upgrade and create them again afterwards.
+- **`KEYCLOAK_MANAGEMENT_CLIENT_SECRET`**: the 3.x Hub starts and signs people in even when this secret is wrong. 4.x needs the right
+  one: *Clients > hub-client > Credentials* in your Keycloak, then `KEYCLOAK_CLIENT_SECRET='...' ./install.sh install -n <namespace>`.
+
+### The steps
+
+The checks and the download of the images come first, while the old Hub still works. From step 1 until step 4 the Hub does not answer:
+about 2 to 5 minutes in our tests with small databases. Plan a window of 15 minutes, plus the time to back up a large database.
 
 | Step | What happens |
 |---|---|
@@ -177,19 +218,22 @@ licence, the encryption keys, PostgreSQL, and **Keycloak: the realm is not chang
   yes: `./install.sh sync-keycloak`. It only adds; existing settings stay.
 - **Calls to `http://hub-enterprise`** inside the cluster (API clients, services generated with 3.x) keep working on port 80: the
   Service now leads to the new Hub. Port 1512, the screen port of 3.x, is no longer served: 4.x has nothing listening there.
-- **Keep the Helm release `hub-enterprise`.** It still holds PostgreSQL, Keycloak and the Route. Do not uninstall it.
+- **Keep the Helm release `hub-enterprise`.** It still holds the Route, and the bundled PostgreSQL and Keycloak. Do not uninstall it.
 - **Your own files in the library folder** (`/usr/app/lib`, volume `hub-enterprise-lib`: JDBC drivers) are not copied; the
   installer says so when there are any.
 - **Interrupted?** Before the database is updated, the installer starts the 3.x Hub again. After that point, run the same
   command again: it continues.
 
-**Going back to 3.x:**
+### Going back to 3.x
 
 ```sh
 ./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz
 ```
 
 It removes the 4.x Hub and the apps, restores the backup and starts 3.x again. Everything done since the upgrade is lost.
+Your own Keycloak, and everything in your own PostgreSQL that is not the Hub's, is not touched on the way back either.
+3.x connects to your own PostgreSQL without encryption: when the database accepts only encrypted connections by then, the installer
+says so and stops before it changes anything.
 Keep `generated/` until you no longer need the way back.
 
 ---
@@ -213,7 +257,7 @@ and give the password once: `DB_PASSWORD='...' ./install.sh`. It is kept in the 
   `DB_SSL_CA_FILE=./db-ca.pem`. The installer checks the certificate before it installs anything, and keeps the CA in the
   ConfigMap `ol-db-ca`. The apps get the same CA; Keycloak encrypts, but does not check the certificate.
 - **New password, or a new CA?** Give it once: `DB_PASSWORD='...' ./install.sh install`. It is checked first, then everything that
-  uses it restarts.
+  uses it restarts. After an upgrade from 3.x that includes the Keycloak of 3.x when it is still in use.
 - The bundled Keycloak uses the same database (schema `keycloak`).
 - An existing install cannot be moved to another database by a re-run.
 
@@ -271,7 +315,7 @@ system of the containers is writable. The secrets are normal OpenShift secrets o
 ```sh
 ./install.sh status                         # is everything running and answering? licence, addresses (exit code 1 = something is wrong)
 ./install.sh credentials                    # passwords and addresses; save them in an encrypted file
-./install.sh add ol-spec ol-coreiq          # add apps (and the apps they need); the Hub, Keycloak and PostgreSQL are not reinstalled
+./install.sh add ol-next ol-coreiq          # add apps (and the apps they need); the Hub, Keycloak and PostgreSQL are not reinstalled
 ./install.sh remove ol-coreiq               # take an app out; its data is kept
 ./install.sh remove ol-coreiq --purge       # ...and delete its data
 ./install.sh stop | start                   # stop everything (data kept) / start it again
@@ -361,9 +405,8 @@ scales the old Deployment down and replaces it with the `ol-` one.
 
 Dependencies: `ol-termiq`, `ol-dataiq` and `ol-appiq` need `ol-integration`, and `ol-dataiq` needs
 `ol-dataiq-batch`. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
-fail. The two share the token in `ol-agent-runtime-secrets`. With `ol-integration` installed, RBAC comes from
-OL-Integration (`legacy` mode, the default) or stays with the Hub (`OL_INTEGRATION_RBAC=hub`); without it, from the
-Hub (`hub` mode).
+fail. The two share the token in `ol-agent-runtime-secrets`. Who answers RBAC with `ol-integration` installed depends on the Hub version: see `OL_INTEGRATION_RBAC` under
+[Configuration](#configuration).
 
 Env, volumes and secrets per app are in `apps/<app>.yaml` (comments name the runbook each value comes from).
 To add an app, add one values file, one line in `images.conf` and its catalog entry in `lib/common.sh`
@@ -469,7 +512,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | `helm 4 or newer is required` / `This is not an OpenShift cluster` | update Helm; `oc login` to the OpenShift cluster, not a plain Kubernetes context |
 | Licence activation fails with HTTP `000` | the workstation cannot reach the Hub/Keycloak Route over HTTPS (proxy, VPN, DNS). Fix access and run `./install.sh activate-license` |
 | The installer waits: `not scheduled: … Insufficient memory` | not enough free CPU/memory on any worker (see [Hardware sizing](#hardware-sizing)) or no default StorageClass: `oc -n <ns> describe pod <pod>` |
-| `ImagePullBackOff` | the image is not reachable from the cluster: [copy the images to your registry](#cluster-without-internet) |
+| `the cluster cannot get this image` / `ImagePullBackOff` | the image is not reachable from the cluster, the pull secret is wrong, or that version does not exist. The installer checks this before it changes anything: [copy the images to your registry](#cluster-without-internet) |
 | Changing a password fails with "Check your current password" although it is right; the Hub log shows `POST /auth-service/api/v1/users/password/change 401` | `hub-client` lacks the `kc-admin-api` scope (Keycloak 26.8), so Keycloak answers every Admin API call 401: `./install.sh sync-keycloak` |
 | App answers 401 with a valid session | Issuer or JWKS: check the app's `KEYCLOAK_*` against the Keycloak section; `./install.sh sync-keycloak` |
 | App answers 403 "Tenant not found or inactive" / licence not valid | No tenant (set `MASTER_LICENSE_FILE`, `./install.sh create-tenant`), the user is not linked to it (`./install.sh sync-keycloak`), or the licence is past expiry + grace |
@@ -479,6 +522,9 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | `the rules of the cluster do not allow …` / `the quota of namespace … is too small` | Nothing was installed yet. Give the list to your cluster administrator: [For the cluster administrator](#for-the-cluster-administrator) |
 | `the database's certificate is not from a public authority` / Hub APIs answer 500 `SSL handshake failed` | `DB_SSL_CA_FILE`: [Your own PostgreSQL](#your-own-postgresql) |
 | `the cluster cannot use the database …` | The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the cluster's nodes, host name, `pg_hba.conf` |
+| `pods in … cannot open https://…` | The way out of the namespace to your Keycloak is closed (network policy, egress firewall, DNS), or pods need another address: `KEYCLOAK_INTERNAL_URL` |
+| `client hub-client cannot sign in with the secret the Hub has` | Give the secret from your Keycloak (*Clients > hub-client > Credentials*) once: `KEYCLOAK_CLIENT_SECRET='...' ./install.sh install` |
+| `these are your own, but use the Hub's tables` | Going back to 3.x would remove your own views: see [Upgrade from 3.x](#upgrade-from-3x) |
 | `KEYCLOAK_URL: … must be https://<host>/auth` | Your Keycloak answers at `/`. See [Your own Keycloak](#your-own-keycloak) |
 | `… would put the older … on the same database` | This installer is older than the installed Hub: use the newer one |
 | `/remotes/<app>/` 404 | App not switched on in the Hub (it was not Ready at its first install): re-run once it is |
@@ -502,6 +548,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 
 ```
 install.sh            entry point: menu, install, status, ... (./install.sh help)
+guide.html            interactive guide: open it in a browser, works offline
 install.conf.example  settings template
 images.conf           image per component
 lib/                  ui.sh (messages, questions), menu.sh, picklist.sh, common.sh (settings, app catalog), cluster.sh (checks),

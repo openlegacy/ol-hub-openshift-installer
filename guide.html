@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenLegacy Hub install guide</title>
+<meta name="claude:search" content="Interactive guide for installing OpenLegacy Hub 4 on OpenShift or upgrading it from 3.x. The reader picks what they have (own PostgreSQL, own Keycloak, private registry, apps) and gets a live map of what changes, a checklist per team, the settings file and the commands to copy. Also daily commands and a searchable list of error messages.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1626);--ink:light-dark(#0e1f3a,#e9eef7);--soft:light-dark(#52617a,#a3b2ca);--line:light-dark(#d5dce8,#2b3c57);--panel:light-dark(#f3f5f9,#13223a);--field:light-dark(#fff,#0b1626);--deep:#0d2a5c;--accent:#ff6a13;--accent-ink:light-dark(#b84300,#ff9a5c);--code:light-dark(#0e1f3a,#060e1a);--ok:light-dark(#146c43,#6fd3a0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+header{background:var(--deep);color:#fff}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.08;margin:0 0 10px;font-weight:650;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.15;margin:0 0 8px;font-weight:650;letter-spacing:-.01em}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+header p{color:#cfdaf0;margin:0}
+a{color:var(--accent-ink)}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .in{display:flex;gap:4px;overflow-x:auto;padding:0 max(5vw,16px);max-width:none}
+nav a{flex:none;padding:12px;color:var(--ink);text-decoration:none;font-size:15px}
+nav a:hover{color:var(--accent-ink)}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,44px);align-items:start}
+fieldset{border:0;padding:0;margin:0 0 18px}
+legend{font-weight:600;padding:0;margin-bottom:6px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.opts label{display:flex;gap:10px;align-items:center;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--field);cursor:pointer;line-height:1.3}
+.opts label:has(:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+input[type=radio],input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px;flex:none;margin:0}
+input[type=text],input[type=search]{width:100%;min-height:44px;padding:8px 12px;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:6px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.f{display:block;margin-bottom:12px;font-size:15px}.f span{display:block;margin-bottom:4px}
+[hidden]{display:none!important}
+.map{background:var(--panel);border-radius:10px;padding:clamp(14px,2vw,24px)}
+.ns{border:2px solid var(--ink);border-radius:8px;padding:30px 12px 12px;position:relative;margin:10px 0}
+.ns>b{position:absolute;top:6px;left:12px;font-size:14px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px}
+.box{border-radius:6px;padding:10px 12px;border:1px solid var(--line);background:var(--bg);font-size:14px;line-height:1.35}
+.box b{display:block;font-size:15px}
+.box.new{background:var(--accent);border-color:var(--accent);color:#1d0b00}
+.box.stay{background:var(--deep);border-color:var(--deep);color:#fff}
+.box.off{border-style:dashed;color:var(--soft)}
+.box.off b{text-decoration:line-through}
+.box.yours{border:2px solid var(--ink)}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.wire{height:16px;width:2px;background:var(--ink);margin:0 0 0 40px}
+.big{display:flex;flex-wrap:wrap;gap:8px 34px;margin-top:16px}
+.big div{font-size:14px;color:var(--soft)}.big b{display:block;font-size:26px;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
+.teams{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px 40px;margin-top:20px}
+.teams label{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.teams input{margin-top:3px}
+.teams label:has(:checked){color:var(--soft)}
+.teams pre,.step pre{margin:8px 0 0}
+.alt{background:var(--panel)}
+.codebox{position:relative;margin:10px 0 18px}
+pre{margin:0;overflow-x:auto;background:var(--code);color:#e9eef7;border-radius:6px;padding:14px 16px;font:14px/1.55 ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;white-space:pre}
+.codebox pre{padding-right:92px}
+code{font:.92em ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;overflow-wrap:anywhere}
+button{font:inherit;font-size:14px;min-height:36px;padding:4px 14px;border-radius:6px;border:1px solid #5d7196;background:#1c3357;color:#fff;cursor:pointer}
+.codebox button{position:absolute;top:7px;right:8px}
+button.plain{background:none;color:inherit;border-color:currentColor;min-height:44px}
+ol.steps{list-style:none;margin:18px 0 0;padding:0}
+.step{display:grid;grid-template-columns:150px minmax(0,1fr);gap:6px 24px;padding:14px 0;border-top:1px solid var(--line)}
+.step>b{font-size:15px}.step p{margin:0}
+.down{background:light-dark(#fff0e6,#3a1f0d);border-left:0}
+.step.down{padding-inline:14px;margin-inline:-14px}
+.note{border:1px solid var(--accent);border-radius:6px;padding:12px 16px;margin:14px 0;max-width:none}
+.find{max-width:520px;margin:14px 0}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:14px;color:var(--soft);font-weight:600}
+th,td{padding:10px 14px 10px 0;border-top:1px solid var(--line);vertical-align:top}
+.none{color:var(--soft)}
+footer{background:var(--deep);color:#cfdaf0;font-size:15px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.step{grid-template-columns:minmax(0,1fr)}.stack thead{display:none}.stack tr{display:block;border-top:1px solid var(--line);padding:10px 0}.stack td{display:block;border:0;padding:2px 0}.stack td:first-child{font-weight:600}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{nav,button,.find{display:none!important}.alt,.map{background:none}pre{white-space:pre-wrap;color:#000;background:none;border:1px solid #999}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>OpenLegacy Hub on OpenShift</h1>
+<p>Say what you have. The map, the checklist per team, the settings file and the commands below change with it. This page works offline and sends nothing anywhere; your answers stay in this browser.</p>
+</div></header>
+<nav aria-label="Sections"><div class="in"><a href="#have">Your situation</a><a href="#before">Before you start</a><a href="#run">Install</a><a href="#after">Afterwards</a><a href="#daily">Every day</a><a href="#help">When something is wrong</a><a href="#security">Security review</a></div></nav>
+
+<main>
+<section class="band" id="have"><div class="in two">
+<form id="form" autocomplete="off">
+<h2>What do you have?</h2>
+<fieldset><legend>What do you want to do?</legend><div class="opts">
+<label><input type="radio" name="goal" id="goal-new" value="new"> Install Hub 4</label>
+<label><input type="radio" name="goal" id="goal-up" value="up"> Upgrade 3.x to 4</label></div></fieldset>
+<fieldset><legend id="l-db">PostgreSQL</legend><div class="opts">
+<label><input type="radio" name="db" id="db-in" value="in"> <span id="t-db-in"></span></label>
+<label><input type="radio" name="db" id="db-own" value="own"> Our own server</label></div></fieldset>
+<fieldset id="tlsbox"><legend>Connection to your PostgreSQL</legend><div class="opts">
+<label><input type="radio" name="tls" id="tls-no" value="no"> Not encrypted</label>
+<label><input type="radio" name="tls" id="tls-public" value="public"> Encrypted, public certificate</label>
+<label><input type="radio" name="tls" id="tls-private" value="private"> Encrypted, our own or a cloud CA</label></div></fieldset>
+<fieldset><legend>Keycloak (sign-in)</legend><div class="opts">
+<label><input type="radio" name="kc" id="kc-in" value="in"> <span id="t-kc-in"></span></label>
+<label><input type="radio" name="kc" id="kc-own" value="own"> Our own Keycloak</label></div></fieldset>
+<fieldset><legend>Where do the images come from?</legend><div class="opts">
+<label><input type="radio" name="reg" id="reg-public" value="public"> Internet (public.ecr.aws)</label>
+<label><input type="radio" name="reg" id="reg-own" value="own"> Our registry</label></div></fieldset>
+<fieldset><legend>The namespace</legend><div class="opts">
+<label><input type="checkbox" name="deny" id="deny"> Blocks network traffic by default</label>
+<label><input type="checkbox" name="quota" id="quota"> Has a quota</label></div></fieldset>
+<fieldset><legend>Apps</legend><div class="opts" id="apps"></div></fieldset>
+<h3>Names, for the commands below</h3>
+<label class="f"><span>Namespace</span><input type="text" id="ns" name="ns" spellcheck="false"></label>
+<label class="f" id="f-org"><span>Your company name</span><input type="text" id="org" name="org"></label>
+<label class="f" id="f-dbhost"><span>PostgreSQL host</span><input type="text" id="dbhost" name="dbhost" spellcheck="false"></label>
+<label class="f" id="f-kchost"><span>Keycloak host</span><input type="text" id="kchost" name="kchost" spellcheck="false"></label>
+<label class="f" id="f-reghost"><span>Registry, with the path</span><input type="text" id="reghost" name="reghost" spellcheck="false"></label>
+<button type="button" class="plain" id="reset">Start over</button>
+</form>
+<div class="map" aria-live="polite">
+<h3 id="maptitle"></h3>
+<div class="out" id="outside"></div><div class="wire"></div>
+<div class="ns"><b id="nsname"></b><div class="row" id="inside"></div></div>
+<div class="big" id="size"></div>
+<div id="says"></div>
+</div>
+</div></section>
+
+<section class="band alt" id="before"><div class="in">
+<h2>Before you start: who prepares what</h2>
+<p id="beforesay"></p>
+<div class="teams" id="teams"></div>
+</div></section>
+
+<section class="band" id="run"><div class="in">
+<h2 id="runtitle"></h2>
+<h3>Settings file</h3>
+<p>Save this as <code>install.conf</code> next to <code>install.sh</code>. Or skip it: <code>./install.sh</code> asks the same questions. Passwords do not belong in it.</p>
+<div class="codebox"><pre id="conf"></pre><button type="button" data-copy="conf">Copy</button></div>
+<h3>Commands</h3>
+<div class="codebox"><pre id="cmds"></pre><button type="button" data-copy="cmds">Copy</button></div>
+<h3>What happens then</h3>
+<p id="steps-say"></p>
+<ol class="steps" id="steps"></ol>
+</div></section>
+
+<section class="band alt" id="after"><div class="in">
+<h2>Afterwards</h2>
+<ol class="steps" id="afters"></ol>
+</div></section>
+
+<section class="band" id="daily"><div class="in">
+<h2>Every day</h2>
+<p><code>./install.sh</code> without a command shows a menu of all of this.</p>
+<input type="search" class="find" id="q-daily" placeholder="Search: password, restart, licence" aria-label="Search the commands">
+<table class="stack"><thead><tr><th>You want to</th><th>Command</th></tr></thead><tbody id="t-daily"></tbody></table>
+</div></section>
+
+<section class="band alt" id="help"><div class="in">
+<h2>When something is wrong</h2>
+<p>Paste a part of the message. The installer can be run again at any time: it continues where it stopped, and never overwrites passwords or data.</p>
+<input type="search" class="find" id="q-help" placeholder="Search: certificate, redirect_uri, memory" aria-label="Search the messages">
+<table class="stack"><thead><tr><th>You see</th><th>Do this</th></tr></thead><tbody id="t-help"></tbody></table>
+</div></section>
+
+<section class="band" id="security"><div class="in">
+<h2>For the security review</h2>
+<table class="stack"><tbody id="t-sec"></tbody></table>
+</div></section>
+</main>
+<footer class="band"><div class="in">Every setting and every detail: <code>README.md</code> in the same folder. All commands: <code>./install.sh help</code>.</div></footer>
+
+<script>
+{
+const $=i=>document.getElementById(i), esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+// name, request MiB, limit MiB, cpu m, volume GiB, needs, own address
+const APPS={
+ 'ol-integration':['OL Integration',1024,3072,250,10,[]],
+ 'ol-termiq':['TermIQ',768,2048,100,0,['ol-integration']],
+ 'ol-dataiq':['DataIQ',1024,2048,100,5,['ol-integration','ol-dataiq-batch']],
+ 'ol-dataiq-batch':['DataIQ batch',512,1536,100,0,[],1],
+ 'ol-appiq':['AppIQ',768,2048,100,0,['ol-integration']],
+ 'ol-next':['OL Next',768,1536,100,0,[]],
+ 'ol-spec':['OL Spec',768,2048,100,5,[]],
+ 'ol-code':['OL Code',768,2048,100,5,[],1],
+ 'ol-terminal':['OL Terminal',512,2048,100,5,[],1],
+ 'ol-coreiq':['CoreIQ',512,1536,100,0,[]],
+ 'ol-atomiq':['AtomIQ',512,1536,100,0,[]]};
+const DEF={goal:'up',db:'own',tls:'private',kc:'own',reg:'public',deny:true,quota:false,apps:['ol-integration'],ns:'ol-hub',org:'Example Bank',dbhost:'pg.example.com',kchost:'sso.example.com',reghost:'registry.example.com/openlegacy',done:{}};
+let S={...DEF};
+try{S={...DEF,...JSON.parse(localStorage.getItem('ol-hub-guide')||'{}')}}catch(e){}
+const save=()=>{try{localStorage.setItem('ol-hub-guide',JSON.stringify(S))}catch(e){}};
+
+$('apps').innerHTML=Object.entries(APPS).map(([k,a])=>`<label><input type="checkbox" name="app" id="app-${k}" value="${k}"> ${a[0]}</label>`).join('');
+
+const DAILY=[
+ ['See if everything runs and answers','./install.sh status'],
+ ['See passwords and addresses, or save them in an encrypted file','./install.sh credentials'],
+ ['Add an app','./install.sh add ol-next'],
+ ['Take an app out, keep its data','./install.sh remove ol-next'],
+ ['Activate or replace the licence','./install.sh activate-license new.jwt'],
+ ['Watch the logs','./install.sh logs ol-hub'],
+ ['Restart everything, or one part','./install.sh restart ol-hub'],
+ ['Stop everything for maintenance; start again','./install.sh stop      ./install.sh start'],
+ ['Check Keycloak, changing nothing','./install.sh check-keycloak'],
+ ['Apply a changed setting, or a newer version','./install.sh install'],
+ ['Give a new database password',"DB_PASSWORD='...' ./install.sh install"],
+ ['Go back to 3.x after an upgrade','./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz'],
+ ['Remove the Hub and the apps, keep data and passwords','./install.sh uninstall'],
+ ['See every command','./install.sh help']];
+const HELP=[
+ ['client hub-client cannot sign in with the secret the Hub has','The client secret in the installer or in the 3.x Hub is not the one in your Keycloak. In Keycloak: Clients > hub-client > Credentials. Then give it once: KEYCLOAK_CLIENT_SECRET=\'...\' ./install.sh install'],
+ ['pods in <namespace> cannot open https://...','The pods, not your computer, must reach your Keycloak. Open the way out of the namespace (network policy, egress firewall, DNS). If pods need another address: KEYCLOAK_INTERNAL_URL.'],
+ ['the cluster cannot use the database ...','The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the nodes of the cluster, host name, pg_hba.conf.'],
+ ['database user ... may not create everything the Hub needs','As the database administrator: ALTER DATABASE <name> OWNER TO <user>;'],
+ ["the database's certificate is not from a public authority / SSL handshake failed",'Give the CA certificate of the database: DB_SSL_CA_FILE=./db-ca.pem in install.conf, then run the installer again.'],
+ ['the PostgreSQL server has no extension pg_trgm','Install the contrib package of PostgreSQL on the server (postgresql-contrib). Cloud databases have it.'],
+ ['these are your own, but use the Hub\'s tables, and would be lost','Views or foreign keys of your own on the Hub\'s tables. Save their definitions, drop them, go back to 3.x, create them again.'],
+ ['Invalid parameter: redirect_uri','The address is not allowed in Keycloak. ./install.sh check-keycloak names it. Add it in your Keycloak under Clients > hub-spa > Valid redirect URIs, or run ./install.sh sync-keycloak for the Keycloak in the namespace.'],
+ ['the rules of the cluster do not allow ...','Nothing was installed yet. Give the list to your cluster administrator.'],
+ ['the quota of namespace ... is too small','Nothing was installed yet. The message shows what is needed and what is free. Ask for a larger quota, or choose fewer apps.'],
+ ['not scheduled: Insufficient memory','No worker node has enough free memory. Free some, add a node, or install fewer apps. The installer keeps waiting.'],
+ ['the cluster cannot get this image / ImagePullBackOff','The cluster cannot get the image. Use your own registry (IMAGE_REGISTRY), and check the pull secret (IMAGE_PULL_SECRET).'],
+ ['your user may not add the rules the Hub needs','Ask your cluster administrator to apply generated/network-policies.json, then set NETWORK_POLICIES=false.'],
+ ['Check your current password (when changing a password)','Client hub-client lacks the scope kc-admin-api. In your Keycloak: Clients > hub-client > Client scopes > Add: kc-admin-api, Default. In the namespace\'s own Keycloak: ./install.sh sync-keycloak'],
+ ['Licence activation fails with HTTP 000','Your computer cannot reach the Hub over HTTPS (proxy, VPN, DNS). Fix it, then ./install.sh activate-license <file>'],
+ ['would put the older ... on the same database','This installer is older than the Hub that runs. Use the newer one.'],
+ ['The upgrade stopped in the middle','Before the database is updated, the 3.x Hub is started again by itself. After that, run the same command again: it continues.'],
+ ['bash 4+ is required','macOS has bash 3. brew install bash, then run install.sh with it.']];
+const SEC=[
+ ['Rights','Role edit (or admin) in one namespace. No cluster administrator, no cluster roles, operators, custom resources or security context constraints.'],
+ ['Pods','Fit restricted-v2 and Pod Security level restricted: not root, no privilege escalation, all capabilities dropped, seccomp RuntimeDefault, no service account token.'],
+ ['Checked before anything changes','Everything is sent to the cluster as a dry run first, so quotas, limit ranges and admission policies answer before the install.'],
+ ['Passwords','Made on the first run and kept as OpenShift secrets of the namespace. Not in install.conf, not on the command line, not in the output.'],
+ ['Your PostgreSQL','The Hub creates and changes only its own schemas, extension pg_trgm and one table in public. Certificates are checked against your CA.'],
+ ['Your Keycloak','Only read, and only as the Hub\'s own client. No administrator access is asked for. Missing settings are listed for you to add.'],
+ ['Network','Inside the namespace, and from the router. Out: only to your PostgreSQL, Keycloak, registry and the systems behind your APIs.'],
+ ['Good to know','TLS ends at the router (edge). The root file system of the containers is writable. One pod per part: no high availability.']];
+
+const li=(t,b,c='')=>`<li class="step ${c}"><b>${t}</b><div>${b}</div></li>`;
+const box=(c,n,t)=>`<div class="box ${c}"><b>${n}</b>${t}</div>`;
+const code=t=>`<pre>${esc(t)}</pre>`;
+function picked(){const s=new Set(S.apps);if(S.goal==='up')s.add('ol-integration');for(const k of [...s])(APPS[k]?.[5]||[]).forEach(x=>s.add(x));return Object.keys(APPS).filter(k=>s.has(k))}
+
+function draw(){
+ const up=S.goal==='up',db=S.db==='own',kc=S.kc==='own',reg=S.reg==='own',tls=db&&S.tls!=='no',ca=db&&S.tls==='private',apps=picked(),own=apps.filter(k=>APPS[k][6]);
+ const ns=esc(S.ns||'ol-hub'),N=S.ns||'ol-hub';
+ for(const el of $('form').elements){
+  if(el.type==='radio')el.checked=S[el.name]===el.value;
+  else if(el.name==='app'){el.checked=apps.includes(el.value);el.disabled=el.checked&&!S.apps.includes(el.value)}
+  else if(el.type==='checkbox')el.checked=!!S[el.name];
+  else if(el.type==='text'&&el!==document.activeElement)el.value=S[el.name]}
+ $('t-db-in').textContent=up?'The one 3.x installed':'Install it for us';$('t-kc-in').textContent=$('t-db-in').textContent;
+ $('tlsbox').hidden=!db;$('f-org').hidden=up;$('f-dbhost').hidden=!db||up;$('f-kchost').hidden=!kc;$('f-reghost').hidden=!reg;
+
+ $('maptitle').textContent=up?'What the upgrade changes':'What will run where';
+ $('nsname').textContent='Namespace '+N;
+ $('outside').innerHTML=(db?box('yours','Your PostgreSQL',up?'stays; only the Hub\'s schemas are updated':'an empty database for the Hub'):'')+(kc?box('yours','Your Keycloak',up?'stays; nothing is changed':'you import realm ol-hub'):'')+(reg?box('yours','Your registry','holds a copy of the images'):'')+box('','People\'s browsers',up?'same address as before':'through the OpenShift router');
+ let h=box('new','Hub 4',up?'new, at the old address':'new');
+ h+=apps.map(k=>box('new',APPS[k][0],k==='ol-integration'&&up?'new; gets the files of the old Hub':'new'+(APPS[k][6]?', own address':''))).join('');
+ if(!db)h+=box(up?'stay':'new','PostgreSQL',up?'stays, with its volume':'new, 20 GB volume');
+ if(!kc)h+=box(up?'stay':'new','Keycloak',up?'stays; the realm is not changed':'new');
+ if(up)h+=box('off','Hub 3.x','stopped, kept for the way back')+(kc?box('off','Keycloak of 3.x','was never used; left alone'):'');
+ $('inside').innerHTML=h;
+ let m=1024,l=3072,c=250,v=0;for(const k of apps){m+=APPS[k][1];l+=APPS[k][2];c+=APPS[k][3];v+=APPS[k][4]}
+ if(!up&&!db){m+=512;l+=2048;c+=100;v+=20} if(!up&&!kc){m+=768;l+=1536;c+=200}
+ $('size').innerHTML=`<div><b>${(m/1024).toFixed(1)} GB</b>memory reserved</div><div><b>${(l/1024).toFixed(1)} GB</b>memory at most</div><div><b>${(c/1000).toFixed(2)}</b>CPU reserved</div><div><b>${v} GB</b>new volumes</div>`;
+ $('says').innerHTML=up?'<p class="note">You do not repeat any 3.x setting. The installer reads the addresses, the database and Keycloak from the 3.x install and checks them before it stops the old Hub.</p>':'';
+
+ // who prepares what
+ const T=[];
+ const A=[up?['adm-ns',`Give the person who installs the role <code>edit</code> in the namespace 3.x runs in.`]:['adm-ns',`Create the namespace, and give the person who installs the role <code>edit</code> in it.`+code(`oc new-project ${N}\noc -n ${N} adm policy add-role-to-user edit <user>`)]];
+ A.push(['adm-mem',`Free capacity: ${(m/1024).toFixed(1)} GB memory and ${(c/1000).toFixed(2)} CPU to reserve, one node with 4 GB free${v?`, ${v} GB of ReadWriteOnce volumes`:''}.`]);
+ if(S.quota)A.push(['adm-quota',`Quota of at least ${Math.ceil(m/1024)+1} GB <code>requests.memory</code>, ${Math.ceil(l/1024)+1} GB <code>limits.memory</code>${v?` and ${v} GB <code>requests.storage</code>`:''}. If it also demands CPU limits, each container gets 1 CPU: plan ${apps.length+2+(!up&&!db)+(!up&&!kc)} CPU.`]);
+ if(S.deny){A.push(['adm-np','Inside the namespace nothing to do: the installer adds two network policies for the Hub. If the user may not, it writes them to a file for you.']);
+  if(db||kc)A.push(['adm-egress',`Open the way out for <b>all pods</b> of the namespace${up?', not only for the 3.x ones':''}: to ${[db&&'your PostgreSQL (port 5432)',kc&&'your Keycloak (port 443)'].filter(Boolean).join(' and ')}.`])}
+ T.push(['Cluster administrator',A]);
+ if(db){const B=[];
+  if(up)B.push(['db-owner','The Hub\'s database user must own the database (3.x usually did that already).'+code('ALTER DATABASE <name> OWNER TO <user>;')],['db-ver','PostgreSQL 14 or newer. Tested with 17.'],['db-backup','Your normal backup of the database. The installer also makes its own, of the Hub\'s part only.'],['db-views','Views or foreign keys of your own on the Hub\'s tables? They can stop the update. Drop them for the upgrade and create them again.']);
+  else B.push(['db-create','An empty database that the Hub\'s user owns. PostgreSQL 17 is tested, 14 is the oldest.'+code("CREATE USER olhub WITH PASSWORD '...';\nCREATE DATABASE olhubdb OWNER olhub;")]);
+  B.push(['db-trgm','Extension <code>pg_trgm</code> available (package postgresql-contrib).'],['db-net','Connections allowed from the nodes of the cluster (firewall, pg_hba.conf).']);
+  if(ca)B.push(['db-ca','The CA certificate of the server as a .pem file. Only the certificate, no private key.']);
+  T.push(['Database team',B])}
+ if(kc){const K=[];
+  if(up)K.push(['kc-secret','Check that the 3.x Hub has the right secret of client <code>hub-client</code>. 3.x signs people in even with a wrong one; 4.x needs it.']);
+  else K.push(['kc-auth','Keycloak answers under <code>/auth</code>: <code>https://'+esc(S.kchost)+'/auth</code>. Tested with Keycloak 26.8.'],['kc-import','Import the realm file that the installer writes (it waits for you): Realm drop-down > Create realm. Delete the file afterwards.']);
+  if(own.length)K.push(['kc-uri','Allow the addresses of the apps that have their own: Clients > hub-spa > Valid redirect URIs. The installer lists them at the end.']);
+  T.push(['Keycloak team',K])}
+ const Y=[['you-tools','A Linux or macOS computer (Windows: WSL 2) with bash 4, <code>oc</code>, Helm 4, <code>jq</code>, <code>curl</code> and <code>openssl</code>. It reaches the cluster and the addresses of the Hub.']];
+ if(!up)Y.push(['you-lic','The master licence from OpenLegacy, a <code>.jwt</code> file. You can also give it later.']);
+ if(reg)Y.push(['you-reg','A computer that reaches both the internet and your registry, to copy the images.']);
+ if(up)Y.push(['you-time','A maintenance window. The Hub is away for about 2 to 5 minutes; plan 15, plus the time for the backup of a large database. Tell the people who call its APIs.'],['you-keep','Room for the backup file on this computer. Keep the folder <code>generated/</code> until you no longer need the way back.']);
+ T.push(['The person who installs',Y]);
+ $('beforesay').textContent='Tick what is done. The installer checks these points too, and says in plain words what is missing before it changes anything.';
+ $('teams').innerHTML=T.map(([t,x])=>`<div><h3>${t}</h3>${x.map(([i,b])=>`<label><input type="checkbox" id="do-${i}" data-do="${i}"${S.done[i]?' checked':''}><div>${b}</div></label>`).join('')}</div>`).join('');
+
+ // settings file
+ const F=[`NAMESPACE=${N}`,`APPS="${apps.join(' ')}"`];
+ if(!up)F.push('MASTER_LICENSE_FILE=./license.jwt',`TENANT_ORGANIZATION="${S.org.replace(/["$`\\]/g,'')}"`);
+ if(db&&!up)F.push('','# your PostgreSQL',`DB_HOST=${S.dbhost}`,'DB_PORT=5432','DB_NAME=olhubdb','DB_USER=olhub',`DB_SSL=${tls}`);
+ if(ca)F.push(...(up?['','# your PostgreSQL is found by itself; only its CA certificate is needed']:[]),'DB_SSL_CA_FILE=./db-ca.pem');
+ if(kc&&!up)F.push('','# your Keycloak',`KEYCLOAK_URL=https://${S.kchost}/auth`);
+ if(reg)F.push('','# your registry',`IMAGE_REGISTRY=${S.reghost}`,'IMAGE_PULL_SECRET=openlegacy-pull');
+ $('conf').textContent=F.join('\n');
+
+ const C=['# log in: copy the command from the web console (your name > Copy login command)','oc login https://api.<cluster>:6443'];
+ if(reg)C.push('','# copy the images; on a computer that reaches both registries, after "oc registry login" or "podman login"','./install.sh list-images > images.txt','oc image mirror -f images.txt','','# the pull secret, if your registry asks for a password','read -rs -p "Registry password: " P',`oc -n ${N} create secret docker-registry openlegacy-pull --docker-server=${S.reghost.split('/')[0]} --docker-username=<user> --docker-password="$P"; unset P`);
+ C.push('','# look first: shows the plan and changes nothing','./install.sh install --dry-run -y','');
+ const pw=db&&!up;
+ C.push(up?'# upgrade: it shows the plan and asks before it starts':'# install: it shows the plan and asks before it starts');
+ if(pw)C.push('read -rs -p "Database password: " DB_PASSWORD; export DB_PASSWORD      # needed once');
+ C.push('./install.sh install');
+ $('cmds').textContent=C.join('\n');
+
+ $('runtitle').textContent=up?'Upgrade to Hub 4':'Install Hub 4';
+ $('steps-say').innerHTML=up?'The shaded steps are the time in which the Hub does not answer.':'About 10 to 20 minutes the first time, mostly for the images.';
+ $('steps').innerHTML=up?
+  li('Plan and checks',`The rights, the quota and the rules of the cluster${db?', your PostgreSQL':''}${kc?', your Keycloak':''}. The new images are fetched, too. If something is wrong, it stops here and the 3.x Hub keeps running.`)+
+  li('Stop the old Hub','It is scaled to 0, not deleted.','down')+
+  li('Back up',`The database goes to <code>generated/backup-3x-${ns}-&lt;date&gt;.sql.gz</code>, and the file is checked.${db?' Only the Hub\'s part of your database: other schemas are named, and never touched.':''}`,'down')+
+  li('Copy and update','Projects, generated services and uploads go to the volume of OL Integration. Then the Hub\'s tables are updated.','down')+
+  li('Start Hub 4','At the same address, with the same certificate. The people, their passwords, projects, API keys and the licence are the same.','down')+
+  li('Apps','OL Integration'+(apps.length>1?' and the apps you marked':'')+', then the Hub shows them.'):
+  li('Plan and checks','The rights, the quota and the rules of the cluster'+(db?', your PostgreSQL':'')+'. Nothing is installed if something is wrong.')+
+  li('Passwords','Made and kept as secrets in the namespace.')+
+  li('PostgreSQL',db?'Your server is checked from inside the cluster: connection, version, rights'+(tls?', certificate':'')+'.':'PostgreSQL 17 with a volume of 20 GB.')+
+  li('Keycloak',kc?'The installer writes <code>generated/realm-ol-hub.json</code> and waits. Import it in your Keycloak, press Enter, and it checks the settings.':'With realm <code>ol-hub</code> and the administrator <code>ol-hub</code>.')+
+  li('Hub','The database tables, the Hub, your company as tenant, the licence.')+
+  (apps.length?li('Apps',apps.map(k=>APPS[k][0]).join(', ')+'. Then the Hub shows them.'):'');
+
+ $('afters').innerHTML=
+  li('Check',code('./install.sh status')+'<p>Every part, every address, the licence. Exit code 1 means that something is wrong.</p>')+
+  li('Sign in',up?'<p>Same address, same users, same passwords.</p>':'<p>The installer shows the address, the user <code>ol-hub</code> and its password, and offers to save all passwords in one encrypted file.</p>'+code('./install.sh credentials'))+
+  (own.length&&(up||kc)?li('Allow the apps',`<p>${own.map(k=>APPS[k][0]).join(', ')}: own address, so Keycloak must allow it. The installer lists each one with the setting.</p>`+(kc?code('./install.sh check-keycloak     # changes nothing'):code('./install.sh check-keycloak     # changes nothing\n./install.sh sync-keycloak      # adds what is missing, after your yes'))):'')+
+  (up?li('Keep the old release',`<p>Do not uninstall the Helm release <code>hub-enterprise</code>. It still holds the address of the Hub${!db||!kc?', and '+[!db&&'PostgreSQL',!kc&&'Keycloak'].filter(Boolean).join(' and '):''}.</p>`)+
+   li('The way back',code(`./install.sh rollback-3x generated/backup-3x-${N}-<date>.sql.gz`)+`<p>Restores the backup and starts 3.x again. Everything done since the upgrade is lost.${db||kc?' '+[kc&&'Your Keycloak',db&&'the other schemas of your database'].filter(Boolean).join(' and ')+' are not touched.':''}</p>`):'')+
+  li('Back up',`<p>The database, the secrets of the namespace and the volume <code>ol-integration-data</code>, together. The keys in the secrets are needed to read the data.</p>`);
+}
+function table(id,rows,q){q=q.trim().toLowerCase();const w=q.split(/\s+/),r=rows.filter(x=>w.every(y=>(x[0]+' '+x[1]).toLowerCase().includes(y)));
+ $(id).innerHTML=r.map(x=>`<tr><td>${esc(x[0])}</td><td>${id==='t-daily'?'<code>'+esc(x[1])+'</code>':esc(x[1])}</td></tr>`).join('')||'<tr><td class="none" colspan="2">Nothing found. Try one word, or look in README.md under Troubleshooting.</td></tr>'}
+
+$('form').addEventListener('input',e=>{const t=e.target;
+ if(t.name==='app')S.apps=t.checked?[...S.apps,t.value]:S.apps.filter(x=>x!==t.value);
+ else if(t.type==='checkbox')S[t.name]=t.checked; else S[t.name]=t.type==='text'?t.value.trim():t.value;
+ save();draw()});
+$('form').addEventListener('submit',e=>e.preventDefault());
+$('reset').addEventListener('click',()=>{S={...DEF,done:{}};save();draw()});
+$('teams').addEventListener('change',e=>{const k=e.target.dataset.do;if(k){S.done={...S.done,[k]:e.target.checked};save()}});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;const p=$(b.dataset.copy);
+ try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch(x){const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected'}
+ setTimeout(()=>b.textContent='Copy',1600)});
+$('q-daily').addEventListener('input',e=>table('t-daily',DAILY,e.target.value));
+$('q-help').addEventListener('input',e=>table('t-help',HELP,e.target.value));
+table('t-daily',DAILY,'');table('t-help',HELP,'');table('t-sec',SEC,'');draw();
+}
+</script>
+</body>
+</html>
