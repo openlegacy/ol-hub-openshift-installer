@@ -69,6 +69,9 @@ measured on a working install with all apps.
 | Core only (PostgreSQL + Keycloak + OL-Hub) | 0.55 vCPU | 2.3 GiB | 6.5 GiB | 20 GiB | 1.3 GiB |
 | Core + all 11 apps | 1.8 vCPU | 10 GiB | 28 GiB | 50 GiB (6 PVCs) | 5.4 GiB |
 
+**A quota on the namespace** must leave room for one more pod: before OL-Hub starts, a short database job (0.1 vCPU,
+0.5 GiB request, 1 GiB limit) runs next to everything else. The installer counts it.
+
 Recommended free capacity on the worker nodes:
 
 | Install | vCPU | Memory | Storage |
@@ -337,7 +340,7 @@ The installer is made for clusters that are locked down. Nobody needs to be clus
 |---|---|
 | Rights | Role `edit` (or `admin`) in **one** namespace. The namespace may be created for the user beforehand. Nothing outside it is created or changed: no cluster roles, operators, custom resources or security context constraints |
 | Pod security | The default `restricted-v2` constraint. Every pod says so itself: not root, no privilege escalation, all capabilities dropped, seccomp `RuntimeDefault`, no service account token. It fits Pod Security level `restricted` |
-| Quotas, limit ranges, admission policies | Before anything is installed, everything is sent to the cluster as a dry run, and the total is compared with the quota. A refusal is shown with the plan. When a quota demands CPU limits, each container gets 1 CPU (`CPU_LIMIT`) |
+| Quotas, limit ranges, admission policies | Before anything is installed, everything is sent to the cluster as a dry run, and the total, with the short database job of OL-Hub, is compared with the quota. A refusal is shown with the plan. When a quota demands CPU limits, each container gets 1 CPU (`CPU_LIMIT`) |
 | Network inside the cluster | The parts of OL-Hub talk to each other, and the router reaches them. When the namespace blocks this by default, the installer adds two network policies: `ol-hub-internal` and `ol-hub-from-router`. If the user may not, it writes them to `generated/network-policies.json` for you. `NETWORK_POLICIES=true` always adds them, `false` never |
 | Outgoing network | Only what you use: your own PostgreSQL and Keycloak, and the systems behind your APIs. The installer does not open these. Images come from `public.ecr.aws`, or from your registry (`IMAGE_REGISTRY`, `IMAGE_PULL_SECRET`) |
 | Computer that runs the installer | Reaches the API of the cluster and the addresses of OL-Hub (HTTPS). `HTTPS_PROXY` and `NO_PROXY` are respected |
@@ -564,7 +567,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | OL-Hub / OL-Integration show a licence pop-up; OL-Hub log `Could not resolve the tenant role for user=…` (503) | The signed-in user has no admin role in the tenant: sign in as `ol-hub` (the built-in admin), keep `TENANT_ID` at the default, `./install.sh sync-keycloak` |
 | `licence … is already stored for tenant …` | That licence was used for another tenant. Set `TENANT_ID` to the id shown to re-run for that tenant. A new tenant needs its own licence |
 | Login redirect error "Invalid parameter: redirect_uri" | The page's origin is not in `hub-spa`: `./install.sh check-keycloak` names the address. Then `./install.sh sync-keycloak`, or add it in your own Keycloak. Other addresses: `EXTRA_REDIRECT_URIS` |
-| `the rules of the cluster do not allow …` / `the quota of namespace … is too small` | Nothing was installed yet. Give the list to your cluster administrator: [For the cluster administrator](#for-the-cluster-administrator) |
+| `the rules of the cluster do not allow …` / `the quota of namespace … is too small` | Nothing was installed yet. If the quota fills up later, the installer waits and says so: it goes on by itself once the quota is raised. Give the list to your cluster administrator: [For the cluster administrator](#for-the-cluster-administrator) |
 | `the database's certificate is not from a public authority` / OL-Hub APIs answer 500 `SSL handshake failed` | `DB_SSL_CA_FILE`: [Your own PostgreSQL](#your-own-postgresql) |
 | `the cluster cannot use the database …` | The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the cluster's nodes, host name, `pg_hba.conf` |
 | `pods in … cannot open https://…` | The way out of the namespace to your Keycloak is closed (network policy, egress firewall, DNS), or pods need another address: `KEYCLOAK_INTERNAL_URL` |

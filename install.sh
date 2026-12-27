@@ -297,12 +297,13 @@ helm_up() {   # helm_up <release> <chart> [helm args...]
   local tick=0 swapped=false
   while kill -0 "$pid" 2>/dev/null; do
     if (( tick % 25 == 24 )); then
-      why=$(pod_problem "$label" 2>/dev/null || true)
+      why=$(if [[ "$rel" == hub ]]; then hub_problem; else pod_problem "$label"; fi 2>/dev/null || true)
       if [[ "$rel" == hub && "$swapped" == false && "$why" == "not scheduled"* ]] && (( SECONDS - start > 45 )) && deploy_ready ol-hub; then
         swapped=true; status_clear
         stop_old_first && info "the cluster has no room for two Hubs at once: the old one stops before the new one starts"
       fi
-      if (( SECONDS - start > 120 )) && [[ "$told" == false && "$why" != starting && -n "$why" ]]; then
+      # a quota does not solve itself: say so at once
+      if { (( SECONDS - start > 120 )) || [[ "$why" == "the database job"*"exceeded quota"* ]]; } && [[ "$told" == false && "$why" != starting && -n "$why" ]]; then
         status_clear; warn "$name does not start yet: $why"; told=true
       fi
     fi
@@ -314,7 +315,10 @@ helm_up() {   # helm_up <release> <chart> [helm args...]
   status_clear
   if (( rc )); then
     grep -v '^$' "$out" | tail -4 | cut -c1-400 | sed 's/^/  helm: /' >&2; rm -f "$out"
-    warn "$name: $(pod_problem "$label")"
+    if [[ "$rel" == hub ]]; then
+      why=$(hub_problem); [[ "$why" != "the database job"* ]] || label=ol-hub-migrate
+    else why=$(pod_problem "$label"); fi
+    warn "$name: $why"
     pod_last_words "$label" >&2
     die "$name was not installed (more: oc -n $NAMESPACE get events --sort-by=.lastTimestamp)"
   fi

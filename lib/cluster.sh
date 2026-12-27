@@ -82,6 +82,21 @@ pod_problem() {   # pod_problem <app label>
   printf '%s' "${why:-starting}" | tr '\n' ' ' | cut -c1-300
 }
 
+# The database job of OL-Hub runs before OL-Hub itself starts. While it cannot start or fails, the OL-Hub pod says nothing
+# about it. Only this job's own events: an older job had the same name.
+hub_problem() {
+  local job uid why=""
+  job=$(oc -n "$NAMESPACE" get job ol-hub-migrate -o json 2>/dev/null) || { pod_problem ol-hub; return 0; }
+  if [[ "$(jq -r '.status.succeeded // 0' <<<"$job")" != 0 ]]; then pod_problem ol-hub; return 0; fi
+  uid=$(jq -r .metadata.uid <<<"$job")
+  if [[ "$(jq -r '(.status.active // 0) + (.status.failed // 0)' <<<"$job")" == 0 ]]; then
+    why=$(oc -n "$NAMESPACE" get events --field-selector "involvedObject.uid=$uid,type=Warning" -o json 2>/dev/null \
+      | jq -r '.items | sort_by(.lastTimestamp // .eventTime) | last | .message // empty' | sed 's/^(combined from similar events): //; s/^Error creating: //')
+  else why=$(pod_problem ol-hub-migrate); fi
+  [[ -n "$why" && "$why" != starting ]] || { printf 'starting'; return 0; }
+  printf 'the database job ol-hub-migrate: %s' "$why" | tr '\n' ' ' | cut -c1-400
+}
+
 # More about a pod that failed: its last log lines
 pod_last_words() {   # pod_last_words <app label>
   local pod; pod=$(oc -n "$NAMESPACE" get pods -l "app=$1" --sort-by=.metadata.creationTimestamp -o name 2>/dev/null | tail -1)
@@ -189,7 +204,7 @@ write_global_values_keep() {   # the values with the limits of this namespace, i
 }
 
 check_cluster_rules() {
-  local dir all errs new sum line
+  local dir all errs new sum line job=false note=""
   if [[ -n "$IMAGE_PULL_SECRET" ]] && ! oc -n "$NAMESPACE" get secret "$IMAGE_PULL_SECRET" >/dev/null 2>&1; then
     die "the pull secret '$IMAGE_PULL_SECRET' (IMAGE_PULL_SECRET) is not in namespace $NAMESPACE. Create it: oc -n $NAMESPACE create secret docker-registry $IMAGE_PULL_SECRET --docker-server=<registry> --docker-username=<user> --docker-password=<password>"
   fi
@@ -214,8 +229,10 @@ check_cluster_rules() {
     rm -rf "$dir"
     die "the rules of the cluster do not allow the objects above in namespace $NAMESPACE. Show this list to your cluster administrator (what OL-Hub needs: README.md > For the cluster administrator). Nothing was installed"
   fi
-  # the sum of everything that is not there yet against the quotas
+  # the sum of everything that is not there yet against the quotas. The database job of OL-Hub is short, but it runs next
+  # to all the others whenever OL-Hub is there already: on a re-run, and when new apps are switched on at the end.
   namespace_rules
+  if [[ "$new" == *'"Deployment/ol-hub"'* ]] || (( ${#SELECTED_APPS[@]} )); then job=true; fi
   sum=$(jq -c --argjson have "${new:-[]}" '
     def cpu: tostring | if endswith("m") then (rtrimstr("m")|tonumber)/1000 else tonumber end;
     def mem: tostring | capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n|tonumber) * ({"":1,"Ki":1024,"Mi":1048576,"Gi":1073741824,"Ti":1099511627776,"k":1e3,"M":1e6,"G":1e9,"T":1e12}[.u] // 1);
@@ -229,18 +246,21 @@ check_cluster_rules() {
   if (( $(jq '.pods' <<<"$sum") > 0 )); then
     info "Resources:  the new pods reserve $(jq -r '"\(."requests.memory"/1073741824*10|round/10) GB memory and \(."requests.cpu"*10|round/10) CPU, with \(."requests.storage"/1073741824|round) GB of volumes"' <<<"$sum")"
   fi
-  errs=$(jq -r --argjson r "$RULES_JSON" '
+  errs=$(jq -r --argjson r "$RULES_JSON" --argjson job "$job" --slurpfile all "$all" '
     def num($k): tostring | if ($k|test("cpu$")) or ($k|test("memory$|storage$")|not) then (if endswith("m") then (rtrimstr("m")|tonumber)/1000 elif endswith("k") then (rtrimstr("k")|tonumber)*1000 else tonumber end)
       else capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n|tonumber) * ({"":1,"m":0.001,"Ki":1024,"Mi":1048576,"Gi":1073741824,"Ti":1099511627776,"k":1e3,"M":1e6,"G":1e9,"T":1e12}[.u] // 1) end;
     def show($k): if $k|test("memory$|storage$") then "\(./1073741824*10|round/10) GB" else "\(.*10|round/10)" end;
-    . as $need | $r.quotas[] | .name as $q | .used as $u | .hard | to_entries[]
+    ([$all[0][] | select($job and .kind=="Job") | .spec.template.spec.containers[].resources]) as $j
+    | (with_entries(.key as $k | .value += (if $k=="pods" then ($j|length)
+        elif $k|test("^(requests|limits)[.](cpu|memory)$") then ([$j[] | getpath($k|split(".")) // 0 | num($k)] | add // 0) else 0 end))) as $need | $r.quotas[] | .name as $q | .used as $u | .hard | to_entries[]
     | (if .key=="cpu" then "requests.cpu" elif .key=="memory" then "requests.memory" elif .key=="count/pods" then "pods" else .key end) as $k
     | select($need[$k] != null and $need[$k] > 0) | ((.value|num($k)) - (($u[.key] // "0")|num($k))) as $free
     | select($need[$k] > $free) | "\($k): \($need[$k]|show($k)) needed, \($free|show($k)) free (quota \($q))"' <<<"$sum")
   if [[ -n "$errs" ]]; then
     while IFS= read -r line; do echo "  - $line" >&2; done <<<"$errs"
     rm -rf "$dir"
-    die "the quota of namespace $NAMESPACE is too small. Ask your cluster administrator to raise it, or select fewer apps. Nothing was installed"
+    [[ "$job" != true ]] || note=" The numbers include the short database job of OL-Hub (0.5 GB memory), which runs before each start of OL-Hub."
+    die "the quota of namespace $NAMESPACE is too small. Ask your cluster administrator to raise it, or select fewer apps.$note Nothing was installed"
   fi
   rm -rf "$dir"
   ok "the cluster accepts everything that will be installed (checked with a dry run)"
