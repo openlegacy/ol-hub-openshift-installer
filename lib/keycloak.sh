@@ -216,7 +216,7 @@ keycloak_external() {
   if [[ "$LEGACY" != no ]]; then      # it served 3.x: no realm to import, whatever is wrong here
     keycloak_check || die "4.x cannot use your Keycloak yet (see above). Fix it and run ./install.sh again$([[ "$LEGACY" != pending ]] || echo '; the old OL-Hub was not touched')"
     if [[ "$LEGACY" == pending ]] && (( ${#KC_MISSING[@]} )) && interactive; then
-      yes_no "     ${#KC_MISSING[@]} setting(s) are missing in your Keycloak (see above). You can add them later. Go on with the upgrade?" n ||
+      yes_no "     Your Keycloak misses ${#KC_MISSING[@]} setting(s), see above. You can add them later. Go on with the upgrade?" n ||
         { info "Stopped; the old OL-Hub was not touched. Run ./install.sh again when the settings are there."; exit 0; }
     fi
     return 0

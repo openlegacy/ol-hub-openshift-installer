@@ -378,7 +378,7 @@ function draw(){
 
  // copy into the own registry: same name, same tag
  $('ways').hidden=$('copycmds').hidden=!reg;$('copytitle').textContent=reg?'Copy the images to your registry':'No internet in the cluster?';
- $('copytext').innerHTML=reg?'The installer then takes every image from <code>'+esc(S.reghost)+'</code>. Name and tag stay the same. Do this before you install, and again after you change a tag. '+(up?'Do it before the maintenance window. ':'')+'The user needs the right to write there.':'Choose "Our registry" in step "Your cluster". Then this page shows the commands that copy the images to it.';
+ $('copytext').innerHTML=reg?'The installer then takes every image from <code>'+esc(S.reghost)+'</code>. Name and tag stay the same. With all apps it is about 5 GB. Do this before you install, and again after you change a tag. '+(up?'Do it before the maintenance window. ':'')+'The user needs the right to write there.':'Choose "Our registry" in step "Your cluster". Then this page shows the commands that copy the images to it.';
  if(reg){const rg=S.reghost.replace(/[^\w.:\/-]/g,'').replace(/\/+$/,''),rh=rg.split('/')[0],li=comps.filter(k=>k!=='ol-spec').map(k=>{const t=S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2];return IMAGES[k][1]+(t.startsWith('sha256:')?'@':':')+t}),dig=li.some(x=>x.includes('@')),list='IMAGES="\n'+li.join('\n')+'\n"',w=S.way;
   const note=[...(dig&&w!=='inst'?['# an image given by sha256 can change its number here: copy it with the installer']:[]),...(comps.includes('ol-spec')?['# OL Spec is left out: its image is not public yet']:[])],L=list.split('\n');
   blocks('copycmds',w==='inst'?[

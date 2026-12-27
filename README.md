@@ -154,7 +154,8 @@ podman login registry.example.com       # or docker login; a user that may write
 ```
 
 `mirror-images` copies only what this install needs: PostgreSQL (with your own too: its tools make the checks and the backup), Keycloak
-unless it is your own, OL-Hub, and the apps in `install.conf`. It tries again when `public.ecr.aws` answers `toomanyrequests`. Before you add an app later:
+unless it is your own, OL-Hub, and the apps in `install.conf`. With all apps that is about 5 GB. It tries again when
+`public.ecr.aws` answers `toomanyrequests`. Before you add an app later:
 `./install.sh mirror-images ol-next`. No computer reaches both? `guide.html`, step "Versions", has the commands for copying with
 docker or podman, also with files. `./install.sh list-images` gives the plain list ("source target") for your own tools.
 

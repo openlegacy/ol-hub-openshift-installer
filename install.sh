@@ -803,6 +803,7 @@ do_status() {
   section "Running (namespace $NAMESPACE)"
   mapfile -t all < <(components)
   for c in "${all[@]}"; do
+    if [[ "$c" == keycloak && "$KC_MODE" == external ]]; then printf '  %-16s your own: %s   (the one 3.x installed here is not used)\n' "$c" "$KC_PUBLIC"; continue; fi
     d=$(component_object "$c"); img=$(deploy_field "$d" image)
     if deploy_ready "$d"; then printf '  %-16s %sOK%s    %s\n' "$c" "$C_GREEN" "$C_RESET" "$(image_tag "$img")"
     elif [[ "$(deploy_field "$d" replicas)" == 0 ]]; then
