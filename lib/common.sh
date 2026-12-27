@@ -25,8 +25,9 @@ declare -A APP_OLD_NAME=(
   [ol-dataiq]=dataiq [ol-dataiq-batch]=dataiq-batch [ol-appiq]=appiq [ol-spec]=olspec
   [ol-coreiq]=coreiq [ol-atomiq]=atomiq
 )
+# DataIQ and its batch part are one product: neither is of use without the other
 declare -A APP_DEPS=(
-  [ol-termiq]="ol-integration" [ol-dataiq]="ol-integration ol-dataiq-batch" [ol-appiq]="ol-integration"
+  [ol-termiq]="ol-integration" [ol-dataiq]="ol-integration ol-dataiq-batch" [ol-dataiq-batch]="ol-dataiq" [ol-appiq]="ol-integration"
 )
 # Names used before the ol- prefix (still accepted in APPS / add / remove / IMAGE_*; an install whose Helm
 # release has the old name keeps that release - Helm cannot rename one, and a second release would collide)

@@ -404,8 +404,8 @@ scales the old Deployment down and replaces it with the `ol-` one.
 | ol-coreiq | `coreiq` 80 → 8090 | `/health` | `/remotes/ol-coreiq` | – |
 | ol-atomiq | `atomiq` 80 → 8091 | `/health` | `/remotes/ol-atomiq` | – |
 
-Dependencies: `ol-termiq`, `ol-dataiq` and `ol-appiq` need `ol-integration`, and `ol-dataiq` needs
-`ol-dataiq-batch`. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
+Dependencies: `ol-termiq`, `ol-dataiq` and `ol-appiq` need `ol-integration`. `ol-dataiq` and `ol-dataiq-batch` are one
+product: adding or removing one does the same with the other. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
 fail. The two share the token in `ol-agent-runtime-secrets`. Who answers RBAC with `ol-integration` installed depends on the Hub version: see `OL_INTEGRATION_RBAC` under
 [Configuration](#configuration).
 

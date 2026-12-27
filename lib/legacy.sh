@@ -400,13 +400,15 @@ rollback_3x() {   # rollback_3x <file>
   legacy_restore_secrets "$keep" || warn "the secrets of 3.x could not be set back to what they were: compare them with Helm's (oc -n $NAMESPACE get secret hub-enterprise)"
   rm -rf "$keep"
   legacy_new_db_password
-  if [[ "$LEGACY_SECRETS_SET" == true ]]; then
-    # its pods hold the older password and would try it again and again; the database is up to date already
-    oc -n "$NAMESPACE" delete job hub-enterprise-db-migration-job --ignore-not-found --wait=false >/dev/null
-    for r in hub-enterprise-keycloak hub-enterprise; do ! exists_deploy "$r" || oc -n "$NAMESPACE" rollout restart "deploy/$r" >/dev/null; done
-  fi
+  # its pods hold the older password and would try it again and again; the database is up to date already
+  [[ "$LEGACY_SECRETS_SET" != true ]] || oc -n "$NAMESPACE" delete job hub-enterprise-db-migration-job --ignore-not-found --wait=false >/dev/null
+  # Helm started everything at once. One after the other: the Hub of 3.x fails until its Keycloak answers
   for r in hub-enterprise-keycloak hub-enterprise; do
     [[ "$r" != hub-enterprise-keycloak || "$LEGACY_KEYCLOAK" == true ]] || continue      # the Hub does not use it
+    ! exists_deploy "$r" || oc -n "$NAMESPACE" scale deploy "$r" --replicas=0 >/dev/null
+  done
+  for r in hub-enterprise-keycloak hub-enterprise; do
+    [[ "$r" != hub-enterprise-keycloak || "$LEGACY_KEYCLOAK" == true ]] || continue
     ! exists_deploy "$r" || { oc -n "$NAMESPACE" scale deploy "$r" --replicas=1 >/dev/null; wait_ready "$r" "$([[ $r == hub-enterprise ]] && echo 'OpenLegacy Hub 3.x' || echo Keycloak)"; }
   done
   ok "OpenLegacy Hub 3.x is back: https://$HUB_HOST"

@@ -654,6 +654,10 @@ do_remove() {
   local a d keep=() i rel
   for i in "${!CMD_ARGS[@]}"; do CMD_ARGS[i]=$(canonical_app "${CMD_ARGS[$i]}"); done
   for a in "${CMD_ARGS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || die "'$a' is not installed in $NAMESPACE (installed: ${INSTALLED_APPS[*]:-none})"; done
+  for a in "ol-dataiq ol-dataiq-batch" "ol-dataiq-batch ol-dataiq"; do      # one product: they go together
+    d=${a#* }; a=${a% *}
+    if in_list "$a" "${CMD_ARGS[@]}" && in_list "$d" "${INSTALLED_APPS[@]}" && ! in_list "$d" "${CMD_ARGS[@]}"; then CMD_ARGS+=("$d"); fi
+  done
   for a in "${INSTALLED_APPS[@]}"; do in_list "$a" "${CMD_ARGS[@]}" || keep+=("$a"); done
   for a in "${keep[@]}"; do
     for d in ${APP_DEPS[$a]:-}; do
