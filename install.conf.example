@@ -74,7 +74,7 @@ NETWORK_POLICIES=auto
 EXTRA_REDIRECT_URIS=
 
 # --- Images (images.conf) ----------------------------------------------------------------------------------------
-# A cluster without internet: your registry with a copy of the images (./install.sh list-images)
+# A cluster without internet: your registry with a copy of the images (./install.sh mirror-images copies them)
 IMAGE_REGISTRY=
 # Pull secret for a private registry (an existing kubernetes.io/dockerconfigjson secret in NAMESPACE)
 IMAGE_PULL_SECRET=

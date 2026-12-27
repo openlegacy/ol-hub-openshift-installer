@@ -154,6 +154,7 @@ fieldset{border:0;padding:0;margin:0 0 24px}legend{font:700 17px Inter,Roboto,sa
 .todo>input{appearance:none;flex:none;width:22px;height:22px;margin:0;border:2px solid var(--line2);border-radius:6px;background:var(--card);cursor:pointer}
 .todo>input:checked{border-color:var(--ok);background:var(--ok) center/15px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2.5 7.5l3 3 6-7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 .todo:has(>:checked)>div{color:var(--soft)}.todo>div{flex:1}
+#ways .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}#ways{margin-bottom:18px}
 .code{background:#0f172a;color:#e2e8f0;border-radius:12px;overflow:hidden;margin:0 0 20px;box-shadow:var(--sh)}
 .code header{display:flex;align-items:center;justify-content:space-between;padding:7px 8px 7px 16px;background:#1e293b;font:500 13px Roboto,sans-serif;color:#cbd5e1}
 .code button{min-height:32px;padding:0 14px;font-size:13px;background:#334155;border-color:#475569;color:#fff}.code button:hover{background:#475569}
@@ -184,7 +185,7 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 <form id="form" autocomplete="off">
 
 <section class="step" data-step="goal">
-<div class="hero"><div><h1>Install or upgrade OL-Hub on OpenShift</h1><p>Answer a few questions. You get your <code>install.conf</code>, the commands to run, and a checklist for each team.</p></div><svg id="cubes" viewBox="0 0 420 300" aria-hidden="true"></svg></div>
+<div class="hero"><div><h1>Install or upgrade<br>OL-Hub on OpenShift</h1><p>Answer a few questions. You get your <code>install.conf</code>, the commands to run, and a checklist for each team.</p></div><svg id="cubes" viewBox="0 0 420 300" aria-hidden="true"></svg></div>
 <fieldset><legend>What do you want to do?</legend><div class="cards big">
 <label class="pick"><input type="radio" name="goal" id="goal-up" value="up"><div class="ic" data-i="up"></div><b>Upgrade 3.x to OL-Hub 4</b><span>Your data, users and address stay.</span></label>
 <label class="pick"><input type="radio" name="goal" id="goal-new" value="new"><div class="ic" data-i="new"></div><b>Install OL-Hub 4</b><span>In a new or empty namespace.</span></label></div></fieldset>
@@ -229,9 +230,16 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 <section class="step" data-step="images"><h1>Which versions?</h1><p class="lead">These are the image tags this installer uses. Keep them, unless OpenLegacy gives you another tag.</p>
 <div class="imgs" id="imgs"></div>
 <div class="why warn" id="relwarn" hidden><p>Use OL-Hub and OL Integration of the same release.</p></div>
+<div id="copybox"><h2 id="copytitle"></h2><p id="copytext"></p>
+<fieldset id="ways"><legend hidden>How to copy</legend><div class="cards">
+<label class="pick"><input type="radio" name="way" id="way-inst" value="inst"><b>With the installer</b><span>Uses oc. Tries again when the public registry is busy. Needs install.conf</span></label>
+<label class="pick"><input type="radio" name="way" id="way-docker" value="docker"><b>docker or podman</b><span>Pull, tag and push, without the installer</span></label>
+<label class="pick"><input type="radio" name="way" id="way-file" value="file"><b>With files</b><span>No computer reaches both the internet and your registry</span></label></div></fieldset>
+<div id="copycmds"></div></div>
+<h2>See and change tags</h2>
 <div class="code"><header>See the tags on your side</header><pre>./install.sh list-images   <i># what this installer will use</i>
 ./install.sh status        <i># what runs now</i></pre></div>
-<h2>Change a tag later</h2><p>Put the line in <code>install.conf</code> and run <code>./install.sh install</code> again. Delete the line to go back to the installer's own tag, for example when you get a newer installer. An older OL-Hub or Keycloak than the one that runs is refused, because their databases cannot go back.</p>
+<p>To change a tag later, put the line in <code>install.conf</code> and run <code>./install.sh install</code> again. Delete the line to go back to the installer's own tag, for example when you get a newer installer. An older OL-Hub or Keycloak than the one that runs is refused, because their databases cannot go back.</p>
 </section>
 
 <section class="step" data-step="prepare"><h1>Who prepares what?</h1><p class="lead">Send each team its list. The installer checks these points too, and says what is missing before it changes anything.</p><div id="teams"></div></section>
@@ -242,7 +250,7 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 
 <section class="step" data-step="run"><h1 id="runtitle"></h1><p class="lead">Save <code>install.conf</code> in the folder of <code>install.sh</code>. It holds no passwords. Without it, <code>./install.sh</code> asks the same questions.</p>
 <div class="code"><header>install.conf<span><button type="button" id="saveconf">Save file</button> <button type="button" data-copy="conf">Copy</button></span></header><pre id="conf"></pre></div>
-<div class="code"><header>Commands<button type="button" data-copy="cmds">Copy</button></header><pre id="cmds"></pre></div></section>
+<div id="cmds"></div></section>
 
 <section class="step" data-step="after"><h1>It runs. What now?</h1><p class="lead">A few minutes that save hours later.</p><div id="afters"></div><button type="button" id="reset">Start over with new answers</button></section>
 
@@ -263,7 +271,7 @@ for(const e of document.querySelectorAll('[data-i]'))e.innerHTML=ic(e.dataset.i)
 
 // name, request MiB, limit MiB, cpu m, volume GiB, needs, own address. DataIQ and its batch part are one product.
 const APPS={'ol-integration':['OL Integration',1024,3072,250,10,[]],'ol-termiq':['TermIQ',768,2048,100,0,['ol-integration']],'ol-dataiq':['DataIQ',1536,3584,200,5,['ol-integration'],1],'ol-appiq':['AppIQ',768,2048,100,0,['ol-integration']],'ol-next':['OL Next',768,1536,100,0,[]],'ol-code':['OL Code',768,2048,100,5,[],1],'ol-terminal':['OL Terminal',512,2048,100,5,[],1],'ol-coreiq':['CoreIQ',512,1536,100,0,[]],'ol-atomiq':['AtomIQ',512,1536,100,0,[]],'ol-spec':['OL Spec',768,2048,100,5,[]]};
-const STEPS=[['goal','Start'],['db','PostgreSQL'],['kc','Sign-in'],['cluster','Your cluster'],['apps','Apps'],['images','Versions'],['prepare','Prepare'],['watch','Watch it happen'],['run','Run it'],['after','Afterwards']],LOOK=[['daily','Every day','day'],['help','Something is wrong','help'],['security','Security review','sec']];
+const STEPS=[['goal','Start'],['db','PostgreSQL'],['kc','IAM Configurations'],['cluster','Your cluster'],['apps','Apps'],['images','Versions'],['prepare','Prepare'],['watch','Watch it happen'],['run','Run it'],['after','Afterwards']],LOOK=[['daily','Every day','day'],['help','Something is wrong','help'],['security','Security review','sec']];
 // component: line in install.conf, image, tag. The same as images.conf: change both together
 const IMAGES={hub:['IMAGE_HUB','openlegacy/hub/ol-hub','4.0.5-onprem'],postgres:['IMAGE_POSTGRES','docker/library/postgres','17'],keycloak:['IMAGE_KEYCLOAK','openlegacy/hub/openlegacy-keycloak','26.8.2'],
  'ol-integration':['IMAGE_OL_INTEGRATION','openlegacy/hub/ol-integration','4.0.5.1-onprem'],
@@ -277,13 +285,13 @@ const IMAGES={hub:['IMAGE_HUB','openlegacy/hub/ol-hub','4.0.5-onprem'],postgres:
  'ol-coreiq':['IMAGE_OL_COREIQ','openlegacy/hub/coreiq','1.7.11-onprem'],
  'ol-atomiq':['IMAGE_OL_ATOMIQ','openlegacy/hub/atomiq','4.0.1-onprem'],
  'ol-spec':['IMAGE_OL_SPEC','openlegacy/hub/olspec','1.0.1-onprem']};
-const DEF={tags:{},goal:'up',db:'own',tls:'private',kc:'own',reg:'public',deny:true,quota:false,apps:['ol-integration'],ns:'ol-hub',org:'Example Bank',dbhost:'pg.example.com',kchost:'sso.example.com',reghost:'registry.example.com/mirror',done:{},seen:0};
+const DEF={way:'inst',tags:{},goal:'up',db:'own',tls:'private',kc:'own',reg:'public',deny:true,quota:false,apps:['ol-integration'],ns:'ol-hub',org:'Example Bank',dbhost:'pg.example.com',kchost:'sso.example.com',reghost:'registry.example.com/mirror',done:{},seen:0};
 let S={...DEF},cur='goal',act=0,timer=0;
 try{S={...DEF,...JSON.parse(localStorage.getItem('ol-hub-guide')||'{}')}}catch(e){}
 S.apps=[...new Set(S.apps.map(a=>a==='ol-dataiq-batch'?'ol-dataiq':a))].filter(a=>APPS[a]);
 const save=()=>{try{localStorage.setItem('ol-hub-guide',JSON.stringify(S))}catch(e){}};
 
-const DAILY=[['See if everything runs and answers','./install.sh status'],['See the version of every part that runs','./install.sh status'],['See the images and tags the installer will use','./install.sh list-images'],['See passwords and addresses, or save them in an encrypted file','./install.sh credentials'],['Add an app','./install.sh add ol-next'],['Take an app out, keep its data','./install.sh remove ol-next'],['Activate or replace the licence','./install.sh activate-license new.jwt'],['Watch the logs','./install.sh logs ol-hub'],['Restart one part, or everything','./install.sh restart ol-hub'],['Stop everything for maintenance','./install.sh stop'],['Start again','./install.sh start'],['Check Keycloak, changing nothing','./install.sh check-keycloak'],['Apply a changed setting, or a newer version','./install.sh install'],['Give a new database password',"DB_PASSWORD='...' ./install.sh install"],['Go back to 3.x after an upgrade','./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz'],['Remove OL-Hub and the apps, keep data and passwords','./install.sh uninstall'],['See every command','./install.sh help']];
+const DAILY=[['See if everything runs and answers','./install.sh status'],['See the version of every part that runs','./install.sh status'],['See the images and tags the installer will use','./install.sh list-images'],['Copy the images into your own registry','./install.sh mirror-images'],['See passwords and addresses, or save them in an encrypted file','./install.sh credentials'],['Add an app','./install.sh add ol-next'],['Take an app out, keep its data','./install.sh remove ol-next'],['Activate or replace the licence','./install.sh activate-license new.jwt'],['Watch the logs','./install.sh logs ol-hub'],['Restart one part, or everything','./install.sh restart ol-hub'],['Stop everything for maintenance','./install.sh stop'],['Start again','./install.sh start'],['Check Keycloak, changing nothing. Also before an upgrade','./install.sh check-keycloak'],['Apply a changed setting, or a newer version','./install.sh install'],['Give a new database password',"DB_PASSWORD='...' ./install.sh install"],['Go back to 3.x after an upgrade','./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz'],['Remove OL-Hub and the apps, keep data and passwords','./install.sh uninstall'],['See every command','./install.sh help']];
 const HELP=[
  ['client hub-client cannot sign in with the secret OL-Hub has','The client secret in the installer or in the 3.x OL-Hub is not the one in your Keycloak. In Keycloak: Clients > hub-client > Credentials. Then give it once: KEYCLOAK_CLIENT_SECRET=\'...\' ./install.sh install'],
  ['pods in <namespace> cannot open https://...','The pods, not your computer, must reach your Keycloak. Open the way out of the namespace (network policy, egress firewall, DNS). If pods need another address: KEYCLOAK_INTERNAL_URL.'],
@@ -298,8 +306,9 @@ const HELP=[
  ['the quota of namespace ... is too small','Nothing was installed yet. The message shows what is needed and what is free. Ask for a larger quota, or choose fewer apps.'],
  ['not scheduled: Insufficient memory','No worker node has enough free memory. Free some, add a node, or install fewer apps. The installer keeps waiting.'],
  ['the cluster cannot get this image / ImagePullBackOff','The cluster cannot get the image, or that version does not exist. Use your own registry (IMAGE_REGISTRY), and check the pull secret (IMAGE_PULL_SECRET).'],
+ ['toomanyrequests: Rate exceeded','The public registry limits how fast images can be read. ./install.sh mirror-images waits and tries again. If a pod shows it, it goes away by itself, or use your own registry.'],
  ['your user may not add the rules OL-Hub needs','Ask your cluster administrator to apply generated/network-policies.json, then set NETWORK_POLICIES=false.'],
- ['Check your current password (when changing a password)','Client hub-client lacks the scope kc-admin-api. In your Keycloak: Clients > hub-client > Client scopes > Add: kc-admin-api, Default. In the namespace\'s own Keycloak: ./install.sh sync-keycloak'],
+ ['Check your current password (when changing a password)','Client hub-client lacks the scope kc-admin-api. In your Keycloak: Clients > hub-client > Client scopes > Add client scope: kc-admin-api, Default. In the Keycloak of the namespace, also the one from 3.x: ./install.sh sync-keycloak'],
  ['Licence activation fails with HTTP 000','Your computer cannot reach OL-Hub over HTTPS (proxy, VPN, DNS). Fix it, then ./install.sh activate-license <file>'],
  ['would put the older ... on the same database','This installer is older than the OL-Hub that runs. Use the newer one.'],
  ['The upgrade stopped in the middle','Before the database is updated, the 3.x OL-Hub is started again by itself. After that, run the same command again: it continues.'],
@@ -314,6 +323,8 @@ const SEC=[
  ['Network','Inside the namespace, and from the router. Out: only to your PostgreSQL, Keycloak, registry and the systems behind your APIs.'],
  ['Good to know','TLS ends at the router (edge). The root file system of the containers is writable. One pod per part: no high availability.']];
 
+// one block per thing to paste: a command that asks for a password would swallow the lines pasted after it
+const shade=a=>a.map(x=>x.startsWith('#')?`<i>${esc(x)}</i>`:esc(x)).join('\n'),blocks=(id,a)=>{$(id).innerHTML=a.map(([t,...l],i)=>`<div class="code"><header><span>${a.length>1?i+1+'. ':''}${esc(t)}</span><button type="button" data-copy="${id}-${i}">Copy</button></header><pre id="${id}-${i}">${shade(l)}</pre></div>`).join('')};
 const code=t=>`<pre>${esc(t)}</pre>`,and=a=>a.filter(Boolean).join(' and ');
 function picked(){const s=new Set(S.apps);if(S.goal==='up')s.add('ol-integration');for(const k of [...s])for(const x of APPS[k][5])s.add(x);return Object.keys(APPS).filter(k=>s.has(k))}
 const tagok=v=>/^(sha256:[a-f0-9]{64}|\w[\w.-]{0,127})$/.test(v);
@@ -351,7 +362,7 @@ function draw(){
  $('s-db').textContent=up?'The upgrade finds the database by itself and keeps it. Say which kind it is, so the lists are right.':'OL-Hub keeps its projects, settings and API keys in it.';
  $('t-db-in').textContent=$('t-kc-in').textContent=up?'The one 3.x installed':'Install it for us';
  $('u-db-in').textContent=up?'It stays, with its volume.':'PostgreSQL 17, in the namespace.';$('u-kc-in').textContent=up?'It stays; nothing in it is changed.':'Ready to use, with the first administrator.';
- $('s-kc').innerHTML=kc?(up?`By hand: ${own.length?'three':'two'} settings to check. The installer never changes your Keycloak. The list is in step "Prepare".`:'By hand: import one file. The installer writes it, waits, and checks the result. It never asks for administrator access to your Keycloak.'):(up?'Nothing by hand. Realm, users and passwords stay. After the upgrade, <code>./install.sh sync-keycloak</code> adds missing settings, only after your yes.':'Nothing by hand: the installer sets up all of it.');
+ $('s-kc').innerHTML=kc?(up?'The upgrade uses the same Keycloak, realm and users, and never changes them. <b>Before the upgrade</b>, a check names what 4.x still needs there: up to three settings. Every click is in step "Prepare".':'By hand: import one file. The installer writes it, waits, and checks the result. It never asks for administrator access to your Keycloak.'):(up?'<b>Before the upgrade: nothing to do.</b> Realm, users and passwords stay. <b>After it</b>, run <code>./install.sh sync-keycloak</code> once: it shows what 4.x needs and adds it after your yes.':'Nothing by hand: the installer sets up all of it.');
  $('tlsbox').hidden=!db;$('f-org').hidden=up;$('f-dbhost').hidden=!db||up;$('f-kchost').hidden=!kc||up;$('f-reghost').hidden=!reg;
  const nsok=/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(S.ns);$('f-ns').classList.toggle('bad',!nsok);$('h-ns').textContent=nsok?(up?'The one that 3.x runs in':'New, or empty'):'Small letters, digits and hyphens only';
  for(const k in APPS){const a=APPS[k],need=apps.filter(x=>APPS[x][5].includes(k)).map(x=>APPS[x][0]);$('d-'+k).textContent=k==='ol-integration'&&up?'Always part of the upgrade: it takes over your files':k==='ol-spec'?'Ask OpenLegacy first: its image is not public yet':need.length?'Needed by '+need.join(', '):k==='ol-dataiq'?'With DataIQ batch, always together':a[5].length?'Brings OL Integration':(a[1]/1024).toFixed(a[1]%1024?2:0)+' GB memory'}
@@ -360,10 +371,27 @@ function draw(){
  $('size').innerHTML=`<div><b>${(m/1024).toFixed(1)} GB</b>memory reserved</div><div><b>${(l/1024).toFixed(1)} GB</b>memory at most</div><div><b>${(c/1000).toFixed(2)}</b>CPU reserved</div><div><b>${v} GB</b>new volumes</div>`;
 
  // versions
- const comps=['hub',!up&&!db&&'postgres',!up&&!kc&&'keycloak',...real(apps)].filter(Boolean),ck=comps.join();
+ const comps=['hub','postgres',!up&&!kc&&'keycloak',...real(apps)].filter(Boolean),ck=comps.join();
  if($('imgs').dataset.k!==ck){$('imgs').dataset.k=ck;$('imgs').innerHTML=comps.map(k=>`<div class="img"><label for="tag-${k}"><b>${{hub:'OL-Hub',postgres:'PostgreSQL',keycloak:'Keycloak','ol-dataiq-batch':'DataIQ batch'}[k]||APPS[k][0]}</b><small>public.ecr.aws/${IMAGES[k][1]}</small></label><div class="fld"><input type="text" id="tag-${k}" data-tag="${k}" spellcheck="false"><small></small></div></div>`).join('')}
- for(const k of comps){const e=$('tag-'+k),v=S.tags[k]||'',d=IMAGES[k][2],bad=v&&!tagok(v);if(e!==document.activeElement)e.value=v||d;e.parentNode.classList.toggle('bad',!!bad);e.parentNode.classList.toggle('chg',!!v&&v!==d&&!bad);e.nextElementSibling.textContent=bad?'A tag, or sha256: and 64 characters':v&&v!==d?'Changed. The installer brings '+d:k==='ol-spec'?'Not in the public registry yet':''}
+ for(const k of comps){const e=$('tag-'+k),v=S.tags[k]||'',d=IMAGES[k][2],bad=v&&!tagok(v);if(e!==document.activeElement)e.value=v||d;e.parentNode.classList.toggle('bad',!!bad);e.parentNode.classList.toggle('chg',!!v&&v!==d&&!bad);e.nextElementSibling.textContent=bad?'A tag, or sha256: and 64 characters':v&&v!==d?'Changed. The installer brings '+d:k==='ol-spec'?'Not in the public registry yet':k==='postgres'&&(up||db)?'Only its tools: checks and backup':''}
  const rel=k=>((S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2]).match(/^\d+\.\d+\.\d+/)||[])[0];$('relwarn').hidden=!comps.includes('ol-integration')||rel('hub')===rel('ol-integration');
+
+ // copy into the own registry: same name, same tag
+ $('ways').hidden=$('copycmds').hidden=!reg;$('copytitle').textContent=reg?'Copy the images to your registry':'No internet in the cluster?';
+ $('copytext').innerHTML=reg?'The installer then takes every image from <code>'+esc(S.reghost)+'</code>. Name and tag stay the same. Do this before you install, and again after you change a tag. '+(up?'Do it before the maintenance window. ':'')+'The user needs the right to write there.':'Choose "Our registry" in step "Your cluster". Then this page shows the commands that copy the images to it.';
+ if(reg){const rg=S.reghost.replace(/[^\w.:\/-]/g,'').replace(/\/+$/,''),rh=rg.split('/')[0],li=comps.filter(k=>k!=='ol-spec').map(k=>{const t=S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2];return IMAGES[k][1]+(t.startsWith('sha256:')?'@':':')+t}),dig=li.some(x=>x.includes('@')),list='IMAGES="\n'+li.join('\n')+'\n"',w=S.way;
+  const note=[...(dig&&w!=='inst'?['# an image given by sha256 can change its number here: copy it with the installer']:[]),...(comps.includes('ol-spec')?['# OL Spec is left out: its image is not public yet']:[])],L=list.split('\n');
+  blocks('copycmds',w==='inst'?[
+   ['Log in to your registry',`podman login ${rh}   # or docker login`],
+   ['See what it will copy','# in the folder of install.sh and install.conf','./install.sh mirror-images --dry-run'],
+   ['Copy','# gets each image, gives it the name of your registry, and pushes it','./install.sh mirror-images']]
+  :w==='docker'?[
+   ['Log in to your registry',`docker login ${rh}   # or podman login`],
+   ['Copy: get, rename, push',...note,'T=docker   # or podman',`R=${rg}`,...L,'for i in $(echo $IMAGES); do','  $T pull --platform linux/amd64 public.ecr.aws/$i &&','  $T tag public.ecr.aws/$i $R/$i &&','  $T push $R/$i || echo "NOT COPIED: $i"','done']]
+  :[['On the computer with internet: save to files',...note,'T=docker   # or podman',...L,'mkdir -p ol-images','for i in $(echo $IMAGES); do','  $T pull --platform linux/amd64 public.ecr.aws/$i &&','  $T save -o ol-images/$(echo $i | tr /:@ ___).tar public.ecr.aws/$i || echo "NOT SAVED: $i"','done'],
+   ['Take the folder ol-images to a computer that reaches your registry, and log in',`docker login ${rh}   # or podman login`],
+   ['There: load, rename, push','T=docker   # or podman',`R=${rg}`,...L,'for i in $(echo $IMAGES); do','  $T load -i ol-images/$(echo $i | tr /:@ ___).tar &&','  $T tag public.ecr.aws/$i $R/$i &&','  $T push $R/$i || echo "NOT COPIED: $i"','done']])}
+ for(const k of comps){const e=$('tag-'+k).closest('.img').querySelector('label small'),b='public.ecr.aws/'+IMAGES[k][1];e.innerHTML=esc(reg?b.replace('public.ecr.aws',S.reghost.replace(/\/+$/,'')):b).replace(/\//g,'/<wbr>')}
 
  // who prepares what
  const T=[],n=real(apps).length,A=[up?['adm-ns','Give the person who installs the role <code>edit</code> in the namespace 3.x runs in.']:['adm-ns','Create the namespace, and give the person who installs the role <code>edit</code> in it.'+code(`oc new-project ${N}\noc -n ${N} adm policy add-role-to-user edit <user>`)]];
@@ -380,15 +408,18 @@ function draw(){
   T.push(['Database team',B])}
  if(kc){const K=[];
   const urls=own.flatMap(k=>k==='ol-dataiq'?['ol-dataiq-batch']:[k]).map(k=>`https://${k}-${N}.<apps domain of the cluster>/*`).join('\n');
-  if(up){K.push(['kc-secret','<b>Check the secret.</b> Clients > hub-client > Credentials. It must be the one that the 3.x OL-Hub has. 3.x signs people in even with a wrong one; 4.x needs it.'],
-   ['kc-scope','<b>Add one scope.</b> Clients > hub-client > Client scopes > Add client scope > <code>kc-admin-api</code> > Default. Is it not in the list? Then your Keycloak does not need it.']);
-   if(own.length)K.push(['kc-uri','<b>Allow the new addresses.</b> Clients > hub-spa > Settings > Valid redirect URIs:'+code(urls)]);
-   K.push(['kc-rest','Nothing else as a rule: realm, users and passwords stay. The installer checks the rest before it stops 3.x, and names each missing setting with the place to click.'])}
+  if(up)K.push(['kc-check','<b>1. See what is missing.</b> The person who installs runs this, days before the upgrade. It changes nothing, 3.x keeps running, and it names each missing setting. Nothing missing? Then you are done.'+code(`./install.sh check-keycloak -n ${N}`)],
+   ['kc-open','<b>2. Open your Keycloak.</b> Sign in to the admin console as an administrator, and choose realm <code>ol-hub</code>, the one 3.x uses. Do not make a new realm.'],
+   ['kc-secret','<b>3. Only if it says "hub-client cannot sign in":</b> Clients > hub-client > tab Credentials > copy the Client secret. Do not regenerate it. The person who installs gives it in the check and in the upgrade:'+code('read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET')+'It waits: paste the secret (you do not see it), press Enter, then:'+code(`./install.sh check-keycloak -n ${N}`)],
+   ['kc-scope','<b>4. Only if it says "administration calls (401)":</b> Clients > hub-client > tab Client scopes > Add client scope > mark <code>kc-admin-api</code> > Add > Default. Without it, people can sign in, but the Team page and changing a password fail.'],
+   ['kc-uri',own.length?'<b>5. Allow the new addresses.</b> Clients > hub-spa > tab Settings > Valid redirect URIs > add these lines > Save. Keep the lines that are there. The check shows the exact addresses.'+code(urls):'<b>5. Addresses:</b> nothing to add for the apps you chose. OL Code, OL Terminal and DataIQ have their own address, and need a line in Clients > hub-spa > Valid redirect URIs.'],
+   ['kc-again','<b>6. Run the check again.</b> It must end with "Keycloak has everything OL-Hub needs". Now the upgrade can start. Realm, users and passwords stay as they are.']);
   else{K.push(['kc-auth','<b>Address.</b> Keycloak answers under <code>/auth</code>: <code>https://'+esc(S.kchost)+'/auth</code>. The pods of the cluster can reach it. Tested with Keycloak 26.8.'],
    ['kc-import','<b>Import one file.</b> The installer writes <code>generated/realm-ol-hub.json</code> and waits. Realm drop-down > Create realm > choose the file > Create. It brings the clients, the roles, the addresses of the apps and the user <code>ol-hub</code>.'],
    ['kc-del','<b>Delete the file</b> afterwards: it holds passwords. Then press Enter in the installer, and it checks the result.'],
    ['kc-later','Later, only when you add OL Code, OL Terminal or DataIQ: Clients > hub-spa > Settings > Valid redirect URIs. <code>./install.sh check-keycloak</code> shows the address to add.'])}
-  T.push(['Keycloak team',K])}
+  T.push(['Keycloak team'+(up?': before the upgrade':''),K])}
+ if(up&&!kc)T.push(['Keycloak from 3.x',[['ks-none','<b>Before the upgrade: nothing.</b> The upgrade does not change this Keycloak. Realm, users and passwords stay.'],['ks-sync','<b>After the upgrade, once:</b> this shows which settings 4.x needs, asks, and adds them after your yes. Until then people can sign in, but the Team page and changing a password can fail.'+code(`./install.sh sync-keycloak -n ${N}`)]]]);
  const Y=[['you-tools','A Linux or macOS computer (Windows: WSL 2) with bash 4, <code>oc</code>, Helm 4, <code>jq</code>, <code>curl</code> and <code>openssl</code>. It reaches the cluster and the addresses of OL-Hub.']];
  if(!up)Y.push(['you-lic','The master licence from OpenLegacy, a <code>.jwt</code> file. You can also give it later.']);
  if(reg)Y.push(['you-reg','A computer that reaches both the internet and your registry, to copy the images.']);
@@ -407,18 +438,20 @@ function draw(){
  if(reg)F.push('','# your registry',`IMAGE_REGISTRY=${safe(S.reghost)}`,'IMAGE_PULL_SECRET=openlegacy-pull');
  const own_tags=comps.filter(k=>S.tags[k]&&tagok(S.tags[k])&&S.tags[k]!==IMAGES[k][2]);
  if(own_tags.length)F.push('','# other versions than the installer brings',...own_tags.map(k=>`${IMAGES[k][0]}=public.ecr.aws/${IMAGES[k][1]}${S.tags[k].startsWith('sha256:')?'@':':'}${S.tags[k]}`));
- const X=['# log in: copy the command from the web console (your name > Copy login command)','oc login https://api.<cluster>:6443'];
- if(reg)X.push('','# copy the images; on a computer that reaches both registries, after "oc registry login" or "podman login"','./install.sh list-images > images.txt','oc image mirror -f images.txt','','# the pull secret, if your registry asks for a password','read -rs -p "Registry password: " P',`oc -n ${safe(N)} create secret docker-registry openlegacy-pull --docker-server=${safe(S.reghost).split('/')[0]} --docker-username=<user> --docker-password="$P"; unset P`);
- X.push('','# look first: shows the plan and changes nothing','./install.sh install --dry-run -y','',up?'# upgrade: it shows the plan and asks before it starts':'# install: it shows the plan and asks before it starts');
- if(db&&!up)X.push('read -rs -p "Database password: " DB_PASSWORD; export DB_PASSWORD   # needed once');
- X.push('./install.sh install');
- const shade=a=>a.map(x=>x.startsWith('#')?`<i>${esc(x)}</i>`:esc(x)).join('\n');$('conf').innerHTML=shade(F);$('cmds').innerHTML=shade(X);
+ const X=[['Log in to the cluster','# web console: your name > Copy login command','oc login https://api.<cluster>:6443']],rh0=safe(S.reghost).split('/')[0];
+ if(reg)X.push(['Log in to your registry',`podman login ${rh0}   # or docker login`],['Copy the images to it','# other ways: step "Versions"','./install.sh mirror-images'],
+  ['The pull secret, if your registry asks for a password',`read -rs -p "Registry password: " P; oc -n ${safe(N)} create secret docker-registry openlegacy-pull --docker-server=${rh0} --docker-username=<user> --docker-password="$P"; unset P`]);
+ X.push(['Look first: shows the plan, changes nothing','./install.sh install --dry-run -y']);
+ if(db&&!up)X.push(['The database password, needed once','read -rs -p "Database password: " DB_PASSWORD; export DB_PASSWORD']);
+ X.push([up?'Upgrade: it shows the plan and asks before it starts':'Install: it shows the plan and asks before it starts','./install.sh install']);
+ $('conf').innerHTML=shade(F);blocks('cmds',X);
  $('runtitle').textContent=up?'Run the upgrade':'Run the install';
 
  const nx=(i,t,b)=>`<div class="next"><div class="ic">${ic(i)}</div><div><h3>${t}</h3>${b}</div></div>`;
  $('afters').innerHTML=nx('ok','Check that everything answers','<p>Every part, every address, the licence. Exit code 1 means that something is wrong.</p>'+code('./install.sh status'))+
   nx('people','Sign in',up?'<p>Same address, same users, same passwords.</p>':'<p>The installer shows the address, the user <code>ol-hub</code> and its password, and offers to save all passwords in one encrypted file.</p>'+code('./install.sh credentials'))+
-  (own.length&&up?nx('key','Allow the apps in Keycloak',`<p>${own.map(k=>k==='ol-dataiq'?'DataIQ batch':APPS[k][0]).join(', ')}: own address, so Keycloak must allow it. The installer lists each one with the setting.</p>`+code('./install.sh check-keycloak     # changes nothing'+(kc?'':'\n./install.sh sync-keycloak      # adds what is missing, after your yes'))):'')+
+  (up&&!kc?nx('key','Complete the Keycloak of 3.x','<p>Once. It shows which settings 4.x needs, and adds them after your yes. Until then the Team page and changing a password can fail.</p>'+code('./install.sh sync-keycloak')):'')+
+  (own.length&&up&&kc?nx('key','Allow the apps in Keycloak',`<p>${own.map(k=>k==='ol-dataiq'?'DataIQ batch':APPS[k][0]).join(', ')}: own address, so Keycloak must allow it. The installer lists each one with the setting.</p>`+code('./install.sh check-keycloak     # changes nothing')):'')+
   (up?nx('pin','Keep the old release',`<p>Do not uninstall the Helm release <code>hub-enterprise</code>. It still holds the address of OL-Hub${!db||!kc?', and '+and([!db&&'PostgreSQL',!kc&&'Keycloak']):''}.</p>`)+nx('undo','Know the way back',`<p>It restores the backup and starts 3.x again. Everything done since the upgrade is lost.${db||kc?' '+and([kc&&'Your Keycloak',db&&(kc?'the':'The')+' other schemas of your database'])+' stay as they are.':''}</p>`+code(`./install.sh rollback-3x generated/backup-3x-${N}-<date>.sql.gz`)):'')+
   nx('save','Back up','<p>The database, the secrets of the namespace and the volume <code>ol-integration-data</code>, together. The keys in the secrets are needed to read the data.</p>');
 

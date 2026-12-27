@@ -84,8 +84,14 @@ required_redirects() {
 }
 
 # ---- look only -----------------------------------------------------------------------------------------------
+hub_client_secret() {   # given for this run; before an upgrade the one of the 3.x Hub, unless another was given; else the one 4.x has
+  local s=$KEYCLOAK_CLIENT_SECRET k=KEYCLOAK_MANAGEMENT_CLIENT_SECRET
+  if [[ -z "$s" && "$LEGACY" == pending && "$(secret_note ol-hub-secrets "$SECRET_GIVEN" 2>/dev/null)" != "$k" ]]; then s=$(legacy_value $k); fi
+  [[ -n "$s" ]] || s=$(secret_value ol-hub-secrets $k)
+  printf '%s' "$s"
+}
 hub_client_token() {   # -> stdout: hub-client's own token; empty when Keycloak refuses the secret
-  secret_value ol-hub-secrets KEYCLOAK_MANAGEMENT_CLIENT_SECRET \
+  hub_client_secret \
     | curl -sk --max-time 30 -d grant_type=client_credentials -d client_id=hub-client --data-urlencode client_secret@- \
         "$KC_PUBLIC/realms/ol-hub/protocol/openid-connect/token" 2>/dev/null | jq -r '.access_token // empty' 2>/dev/null || true
 }
@@ -110,14 +116,17 @@ keycloak_check() {
   local tmp code uri n=0
   KC_MISSING=()
   if ! realm_answers; then
-    kc_missing "realm ol-hub does not answer at $KC_PUBLIC/realms/ol-hub" "import the realm file: ./install.sh keycloak-realm writes it"
+    if [[ "$LEGACY" == no ]]; then kc_missing "realm ol-hub does not answer at $KC_PUBLIC/realms/ol-hub" "import the realm file: ./install.sh keycloak-realm writes it"
+    else       # the realm is there since 3.x: a second import would be wrong
+      kc_missing "realm ol-hub does not answer at $KC_PUBLIC/realms/ol-hub" "3.x uses this realm, so do not import a new one. Look whether that Keycloak runs, and whether this computer can open the address"
+    fi
     return 1
   fi
   ok "realm ol-hub answers at $KC_PUBLIC"
   KC_TOK=$(hub_client_token)
   if [[ -z "$KC_TOK" ]]; then
     kc_missing "client hub-client cannot sign in with the secret OL-Hub has" \
-      "Clients > hub-client: Client authentication and Service accounts on; copy its secret (Credentials) and give it once:  KEYCLOAK_CLIENT_SECRET='...' ./install.sh install -n $NAMESPACE"
+      "Clients > hub-client: Client authentication and Service accounts on; copy its secret (Credentials), give it with:  read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET   and run this again"
     return 1
   fi
   ok "client hub-client: secret accepted"
@@ -206,6 +215,10 @@ keycloak_external() {
   cluster_reaches "${KC_INTERNAL_ORIGIN#https://}" || die "pods in $NAMESPACE cannot open $KC_INTERNAL_ORIGIN. Open the firewall / DNS from the cluster, or set KEYCLOAK_INTERNAL_URL to an address the pods can reach"
   if [[ "$LEGACY" != no ]]; then      # it served 3.x: no realm to import, whatever is wrong here
     keycloak_check || die "4.x cannot use your Keycloak yet (see above). Fix it and run ./install.sh again$([[ "$LEGACY" != pending ]] || echo '; the old OL-Hub was not touched')"
+    if [[ "$LEGACY" == pending ]] && (( ${#KC_MISSING[@]} )) && interactive; then
+      yes_no "     ${#KC_MISSING[@]} setting(s) are missing in your Keycloak (see above). You can add them later. Go on with the upgrade?" n ||
+        { info "Stopped; the old OL-Hub was not touched. Run ./install.sh again when the settings are there."; exit 0; }
+    fi
     return 0
   fi
   while ! keycloak_check; do
@@ -225,6 +238,19 @@ keycloak_apply() {
   info "checking the sign-in settings in Keycloak (nothing is changed there)"
   keycloak_check || true
   [[ "$LEGACY" != no ]] || admin_role_rows     # an upgrade keeps the roles as they are
+}
+
+# ./install.sh check-keycloak. Works on 3.x too, so that everything can be ready before the upgrade.
+do_check_keycloak() {
+  local before=false; [[ "$LEGACY" != pending ]] || before=true
+  section "Keycloak check (nothing is changed)"
+  if [[ "$before" == true ]]; then info "OL-Hub 3.x runs here. This is what 4.x needs, with these apps: $(app_names "${SELECTED_APPS[*]}")"; fi
+  keycloak_check || exit 1
+  (( ${#KC_MISSING[@]} )) || return 0
+  if [[ "$KC_MODE" == external ]]; then
+    info "Add the ${#KC_MISSING[@]} setting(s) above in your Keycloak$([[ "$before" == false ]] || echo " before the upgrade"), then run this check again."
+  elif [[ "$before" == true ]]; then info "This Keycloak came with 3.x: nothing to do now. After the upgrade, ./install.sh sync-keycloak adds what is missing, after your yes."
+  else info "./install.sh sync-keycloak adds what is missing."; fi
 }
 
 # ./install.sh sync-keycloak. An existing realm of a 3.x install is changed only after a clear yes.

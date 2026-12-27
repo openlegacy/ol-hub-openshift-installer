@@ -47,13 +47,14 @@ ${C_BOLD}Every day${C_RESET}
   logs [PART]         Watch the logs (Ctrl+C stops), e.g.:  logs ol-hub
 
 ${C_BOLD}Your own Keycloak or PostgreSQL${C_RESET}  (KEYCLOAK_URL, DB_HOST in install.conf)
-  check-keycloak      Does Keycloak have every setting OL-Hub needs? Changes nothing.
+  check-keycloak      Does Keycloak have every setting OL-Hub needs? Changes nothing. Also before an upgrade.
   keycloak-realm      Write the realm file to import into your own Keycloak.
   sync-keycloak       Re-apply the sign-in settings of the Keycloak this installer runs.
 
 ${C_BOLD}Other${C_RESET}
   rollback-3x FILE    After an upgrade from 3.x: go back, with the backup the upgrade made.
-  list-images         The images to copy into your own registry (cluster without internet).
+  list-images         The images and tags this install uses. Or only for: list-images <app>...
+  mirror-images       Copy them into your own registry, IMAGE_REGISTRY (cluster without internet).
   set-secret APP K=V  Set one key of an app's secret and restart the app.
   uninstall           Remove OL-Hub and the apps. The data is kept; install brings it back.
   uninstall --purge   Remove everything (ALL data and passwords in the namespace) and start over.
@@ -128,6 +129,7 @@ load_installed() {
   preflight
   load_config
   finalize_config
+  [[ "$LEGACY" != pending || "$CMD" != check-keycloak ]] || return 0
   [[ "$LEGACY" != pending ]] || die "$NAMESPACE holds OL-Hub 3.x: ./install.sh install upgrades it first"
   exists_deploy ol-hub || [[ "$DRY_RUN" == true ]] || die "No OL-Hub in namespace $NAMESPACE - ./install.sh installs it"
 }
@@ -528,6 +530,8 @@ do_install() {
       --set-string "storage.storageClass=$STORAGE_CLASS" "${vol[@]}"
   fi
 
+  if [[ "$upgrading" == true && "$DRY_RUN" == true ]]; then
+    info "checking Keycloak (nothing is changed there)"; keycloak_check || warn "the upgrade would stop here until this is fixed"; fi
   if [[ "$upgrading" == true && "$DRY_RUN" != true ]]; then
     if [[ "$KC_MODE" == external ]]; then keycloak_external; fi      # while the old OL-Hub still runs
     CHECKED_IMAGES=true; spin "getting the new images" check_new_images "${SELECTED_APPS[@]}" || exit 1
@@ -850,19 +854,77 @@ do_activate_license() {
   activate_license
 }
 
+# The images of this install, one per line: PostgreSQL (with your own too: its tools check and back up), Keycloak unless it is
+# your own, OL-Hub, and the apps named on the command line, else the ones in install.conf, else all that have an image
+needed_images() {
+  local a img list=("$IMAGE_POSTGRES")
+  if (( ${#CMD_ARGS[@]} )); then APPS="${CMD_ARGS[*]}"; fi
+  if [[ "$APPS" == __unset__ ]]; then SELECTED_APPS=("${APP_ORDER[@]}"); else QUIET_RESOLVE=true resolve_apps >&2; fi
+  [[ -n "$KEYCLOAK_URL" ]] || list+=("$IMAGE_KEYCLOAK")
+  list+=("$IMAGE_HUB")
+  for a in "${SELECTED_APPS[@]}"; do img=$(app_image "$a"); [[ -z "$img" ]] || list+=("$img"); done
+  printf '%s\n' "${list[@]}"
+}
+image_source() { if [[ -n "$IMAGE_REGISTRY" && "$1" == "$IMAGE_REGISTRY"/* ]]; then echo "public.ecr.aws/${1#"$IMAGE_REGISTRY"/}"; else echo "$1"; fi; }
+
 # "source target" lines: input for  oc image mirror -f <file>  (IMAGE_REGISTRY = the target registry)
 do_list_images() {
   load_config
-  local a img
-  for img in "$IMAGE_POSTGRES" "$IMAGE_KEYCLOAK" "$IMAGE_HUB" $(for a in "${APP_ORDER[@]}"; do app_image "$a"; done); do
-    if [[ -n "$IMAGE_REGISTRY" && "$img" == "$IMAGE_REGISTRY"/* ]]; then echo "public.ecr.aws/${img#"$IMAGE_REGISTRY"/} $img"; else echo "$img"; fi
-  done
+  local img src
+  while IFS= read -r img; do
+    src=$(image_source "$img")
+    if [[ "$src" == "$img" ]]; then echo "$img"; else echo "$src ${img%@sha256:*}"; fi       # a digest is pushed as it is: the target has no tag
+  done < <(needed_images)
   [[ ! -t 1 ]] || cat <<TXT
 
-  For a cluster without internet: set IMAGE_REGISTRY=<your registry>/<path> in $(basename "$CONF_FILE"), then
-    ./install.sh list-images > images.txt
-    oc image mirror -f images.txt
+  For a cluster without internet: set IMAGE_REGISTRY=<your registry>/<path> in $(basename "$CONF_FILE"), then copy them there with
+    ./install.sh mirror-images
 TXT
+}
+
+# public.ecr.aws/<repo>:<tag> -> the same image as <repo>@<digest of linux/amd64>. For a tag that covers many platforms, oc asks
+# for every one of them at once, and public.ecr.aws refuses that ("toomanyrequests"): this asks once. Empty = could not look.
+linux_image() {
+  local repo=${1#public.ecr.aws/} tag tok list d
+  tag=${repo##*:}; repo=${repo%:*}
+  tok=$(curl -fsS --max-time 30 "https://public.ecr.aws/token/?scope=repository:$repo:pull" 2>/dev/null | jq -r '.token // empty' 2>/dev/null) || return 0
+  [[ -n "$tok" ]] || return 0
+  list=$(printf 'Authorization: Bearer %s' "$tok" | curl -fsS --max-time 30 -H @- \
+    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "https://public.ecr.aws/v2/$repo/manifests/$tag" 2>/dev/null) || return 0
+  if ! jq -e '.manifests' <<<"$list" >/dev/null 2>&1; then echo "$1"; return 0; fi      # one platform only
+  d=$(jq -r '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest][0] // empty' <<<"$list")
+  [[ -z "$d" ]] || echo "public.ecr.aws/$repo@$d"
+}
+
+# Copy the images into IMAGE_REGISTRY under the same name and tag. One by one and with a pause after a refusal: public.ecr.aws
+# limits how fast an anonymous user may ask, and oc gives up at the first "toomanyrequests".
+do_mirror_images() {
+  need oc; need curl; need jq; load_config
+  [[ -n "$IMAGE_REGISTRY" ]] || die "Which registry? Set IMAGE_REGISTRY=<your registry>/<path> in $(basename "$CONF_FILE") first"
+  local img src from out try bad=() n=0 all=() opt
+  mapfile -t all < <(needed_images)
+  (( ${#all[@]} )) || exit 1
+  section "Copy ${#all[@]} images to $IMAGE_REGISTRY"
+  for img in "${all[@]}"; do
+    src=$(image_source "$img"); n=$((n + 1))
+    if [[ "$src" == "$img" ]]; then info "$n/${#all[@]} $img: not from public.ecr.aws, not copied"; continue; fi
+    if [[ "$DRY_RUN" == true ]]; then info "$n/${#all[@]} $src -> $img"; continue; fi
+    opt=(); [[ "$img" != *@sha256:* ]] || opt=(--keep-manifest-list=true)      # a digest stays the same only for the whole list
+    from=$src
+    for try in 1 2 3 4 5 6 7 8; do
+      if [[ "$from" != *@sha256:* ]]; then from=$(linux_image "$src"); from=${from:-$src}; fi
+      if out=$(spin "$n/${#all[@]} ${img##*/}" oc image mirror --max-per-registry=2 "${opt[@]}" "$from=${img%@sha256:*}"); then ok "$n/${#all[@]} $img"; out=""; break; fi
+      if grep -qiE "unauthorized|authentication required|denied|no basic auth" <<<"$out"; then
+        die "${IMAGE_REGISTRY%%/*} refuses the copy. Log in with a user that may write there, then run this again:  podman login ${IMAGE_REGISTRY%%/*}   (or docker login). It said: $(grep -iE "unauthorized|authentication required|denied|no basic auth" <<<"$out" | head -1 | cut -c1-300)"; fi
+      grep -qiE "toomanyrequests|timeout|timed out|EOF|connection re|TLS handshake|50[0-9]" <<<"$out" || break
+      (( try == 8 )) || sleep $((try * 5))
+    done
+    [[ -z "$out" ]] || { warn "$n/${#all[@]} $src: $(grep -i error <<<"$out" | head -1 | cut -c1-300)"; bad+=("${src##*/}")
+      [[ "$img" != *@sha256:* ]] || info "     an image given by sha256 is copied for all its platforms. If this goes on:  skopeo copy --all docker://$src docker://${img%@sha256:*}:copy"; }
+  done
+  (( ${#bad[@]} == 0 )) || die "${#bad[@]} of ${#all[@]} not copied: ${bad[*]}. Run this again, or leave that app out. What is already there is not copied twice"
+  [[ "$DRY_RUN" == true ]] || ok "all images are in $IMAGE_REGISTRY"
 }
 
 do_uninstall() {
@@ -950,7 +1012,7 @@ case $CMD in
   restart)          do_restart ;;
   logs)             do_logs ;;
   activate-license) do_activate_license ;;
-  check-keycloak)   load_installed; keycloak_check ;;
+  check-keycloak)   load_installed; do_check_keycloak ;;
   sync-keycloak)    load_installed; do_sync_keycloak ;;
   keycloak-realm)   preflight; load_config; ask_missing_settings; finalize_config
                     ensure_namespace; ensure_all_secrets; write_realm_file; [[ "$KC_MODE" != external ]] || realm_import_help ;;
@@ -958,6 +1020,7 @@ case $CMD in
   set-secret)       (( ${#CMD_ARGS[@]} == 2 )) && [[ "${CMD_ARGS[1]}" == *=* ]] || die "usage: ./install.sh set-secret <app> KEY=VALUE"
                     load_installed; set_app_secret "${CMD_ARGS[0]}" "${CMD_ARGS[1]}" ;;
   list-images)      do_list_images ;;
+  mirror-images)    do_mirror_images ;;
   rollback-3x)      (( ${#CMD_ARGS[@]} == 1 )) || die "Which backup? ./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz"
                     CMD_ARGS[0]=$(abs_path "${CMD_ARGS[0]}") && [[ -f "${CMD_ARGS[0]}" ]] || die "File not found: ${CMD_ARGS[0]}"
                     preflight; load_config; finalize_config

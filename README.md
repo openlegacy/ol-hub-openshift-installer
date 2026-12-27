@@ -148,10 +148,15 @@ cp install.conf.example install.conf    # NAMESPACE, APPS, MASTER_LICENSE_FILE, 
 
 ```sh
 # in install.conf:  IMAGE_REGISTRY=registry.example.com/openlegacy    (+ IMAGE_PULL_SECRET for a private registry)
-./install.sh list-images > images.txt   # lines "source target"
-oc image mirror -f images.txt           # on a computer that reaches both registries
+podman login registry.example.com       # or docker login; a user that may write there
+./install.sh mirror-images              # on a computer that reaches both: copies each image under the same name and tag
 ./install.sh
 ```
+
+`mirror-images` copies only what this install needs: PostgreSQL (with your own too: its tools make the checks and the backup), Keycloak
+unless it is your own, OL-Hub, and the apps in `install.conf`. It tries again when `public.ecr.aws` answers `toomanyrequests`. Before you add an app later:
+`./install.sh mirror-images ol-next`. No computer reaches both? `guide.html`, step "Versions", has the commands for copying with
+docker or podman, also with files. `./install.sh list-images` gives the plain list ("source target") for your own tools.
 
 ---
 
@@ -168,7 +173,7 @@ It reads the addresses, the database and Keycloak from the 3.x install, checks t
 starts. You do not repeat any 3.x setting: your own PostgreSQL or Keycloak is found and used on.
 
 **Try it first, without changing anything:** `./install.sh install -n <namespace of 3.x> --dry-run -y` shows the plan with the
-addresses it found.
+addresses it found, and checks Keycloak.
 
 ### What happens to your PostgreSQL and your Keycloak
 
@@ -196,7 +201,8 @@ If one of them fails, it says what to correct and stops. The old OL-Hub keeps ru
 - **Views of your own on OL-Hub's tables** (reports) can stop the database update, and would be lost on the way back. The installer
   names them; drop them for the upgrade and create them again afterwards.
 - **`KEYCLOAK_MANAGEMENT_CLIENT_SECRET`**: the 3.x OL-Hub starts and signs people in even when this secret is wrong. 4.x needs the right
-  one: *Clients > hub-client > Credentials* in your Keycloak, then `KEYCLOAK_CLIENT_SECRET='...' ./install.sh install -n <namespace>`.
+  one: *Clients > hub-client > Credentials* in your Keycloak, then `read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET` (paste it, Enter) and
+  `./install.sh install -n <namespace>`.
 
 ### The steps
 
@@ -273,7 +279,7 @@ The installer never gets administrator access to your Keycloak and never changes
    drop-down > Create realm*, select the file, *Create*. It holds the clients, the roles and the administrator `ol-hub`, with this
    install's addresses and secrets. Delete the file afterwards.
    **The realm is there:** give the secret of its client `hub-client` (Clients > hub-client > Credentials) when asked, or once as
-   `KEYCLOAK_CLIENT_SECRET='...' ./install.sh`.
+   `read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET`, paste it, Enter, then `./install.sh`.
 4. The installer continues when the realm answers and the secret is right. Everything else it lists with the fix.
 
 **What you do by hand, in short:**
@@ -281,12 +287,32 @@ The installer never gets administrator access to your Keycloak and never changes
 | Your case | In Keycloak |
 |---|---|
 | Keycloak installed by this installer | nothing |
-| Upgrade, Keycloak of 3.x in the namespace | nothing. `./install.sh sync-keycloak` adds missing settings after your yes |
+| Upgrade, Keycloak that 3.x installed | before: nothing. After: `./install.sh sync-keycloak` once. It shows what 4.x needs and adds it after your yes. Until then sign-in works, but the Team page and changing a password can fail |
 | New install, your own Keycloak | import the realm file, then delete it |
-| Upgrade, your own Keycloak | check the secret of `hub-client`; add its client scope `kc-admin-api` (if your Keycloak has that scope); add the redirect URIs of `ol-code`, `ol-terminal` and `ol-dataiq-batch` to `hub-spa`, if you install them |
+| Upgrade, your own Keycloak | **before** the upgrade: the steps [below](#upgrade-with-your-own-keycloak-step-by-step) |
 | Later: an app with its own address added, your own Keycloak | add its redirect URI to `hub-spa` |
 
-Check at any time, for example after adding an app: `./install.sh check-keycloak`. It signs in only as OL-Hub's own client and
+#### Upgrade with your own Keycloak, step by step
+
+Do this days before the upgrade. 3.x keeps running, and you use its realm `ol-hub`: do not make a new one.
+
+1. **See what is missing.** `./install.sh check-keycloak -n <namespace of 3.x>` changes nothing and names each missing setting. It looks at
+   the apps in `install.conf`. Nothing missing: you are done.
+2. **Open your Keycloak's admin console** as an administrator, and choose realm `ol-hub`.
+3. **Only if it says "hub-client cannot sign in":** *Clients > hub-client > Credentials*, copy the client secret (do not regenerate it), and
+   give it to the check and to the upgrade: `read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET`. 3.x signs people in even
+   with a wrong secret; 4.x does not start with one.
+4. **Only if it says "administration calls (401)":** *Clients > hub-client > Client scopes > Add client scope*, mark
+   `kc-admin-api`, *Add > Default*. Without it the Team page and changing a password fail.
+5. **Only if it names an address:** *Clients > hub-spa > Settings > Valid redirect URIs*, add it, *Save*. Keep the lines that are there.
+   `ol-code`, `ol-terminal` and `ol-dataiq-batch` have their own address.
+6. **Run the check again** until it says "Keycloak has everything OL-Hub needs". Then upgrade.
+
+If settings are still missing, the upgrade tells you and asks before it stops 3.x.
+
+#### What the check looks at
+
+Check at any time, also before an upgrade or after adding an app: `./install.sh check-keycloak`. It signs in only as OL-Hub's own client and
 changes nothing. It looks at:
 
 | Setting | Why |
@@ -334,7 +360,7 @@ system of the containers is writable. The secrets are normal OpenShift secrets o
 ./install.sh logs [ol-hub]                  # watch the logs
 ./install.sh activate-license new.jwt       # add or replace the master licence
 ./install.sh install                        # apply changed settings, upgrade the images, repair
-./install.sh check-keycloak                 # does Keycloak have every setting OL-Hub needs? changes nothing
+./install.sh check-keycloak                 # does Keycloak have every setting OL-Hub needs? changes nothing; also before an upgrade
 ./install.sh sync-keycloak                  # re-apply the sign-in settings (Keycloak in the namespace)
 ./install.sh set-secret <app> KEY=VALUE     # set one key of the app's secret, then restart the app
 ./install.sh uninstall                      # remove OL-Hub and the apps; volumes and secrets are kept (install brings them back)
@@ -385,10 +411,11 @@ manifests. `HELM_TIMEOUT=30m ./install.sh install` for slow nodes (default 15m p
 | `IMAGE_*` | `images.conf` |
 
 **Images and tags:** `images.conf` has one line per component (current tags on public.ecr.aws).
+- **Copy them to your registry:** `./install.sh mirror-images`.
 - **See them:** `./install.sh list-images` shows what the installer will use, `./install.sh status` what runs now.
 - **Change one:** put its line in `install.conf`, which wins over `images.conf`, and run `./install.sh install`:
   `IMAGE_OL_NEXT=public.ecr.aws/openlegacy/hub/ol-next:<tag>`, or by digest: `…/coreiq@sha256:…`. With `IMAGE_REGISTRY` set, keep
-  `public.ecr.aws/` in the line: the installer puts your registry there. Copy the new image first (`list-images` includes it).
+  `public.ecr.aws/` in the line: the installer puts your registry there. Copy the new image first (`mirror-images` includes it).
 - **Go back to the installer's tag:** delete the line. Do that when you get a newer installer, or the old tag stays.
 - OL-Hub and OL-Integration must be of the same release. An older OL-Hub or Keycloak than the one that runs is refused.
 
@@ -540,7 +567,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | `the database's certificate is not from a public authority` / OL-Hub APIs answer 500 `SSL handshake failed` | `DB_SSL_CA_FILE`: [Your own PostgreSQL](#your-own-postgresql) |
 | `the cluster cannot use the database …` | The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the cluster's nodes, host name, `pg_hba.conf` |
 | `pods in … cannot open https://…` | The way out of the namespace to your Keycloak is closed (network policy, egress firewall, DNS), or pods need another address: `KEYCLOAK_INTERNAL_URL` |
-| `client hub-client cannot sign in with the secret OL-Hub has` | Give the secret from your Keycloak (*Clients > hub-client > Credentials*) once: `KEYCLOAK_CLIENT_SECRET='...' ./install.sh install` |
+| `client hub-client cannot sign in with the secret OL-Hub has` | Give the secret from your Keycloak (*Clients > hub-client > Credentials*) once: `read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET`, paste it, Enter, then `./install.sh install` |
 | `these are your own, but use OL-Hub's tables` | Going back to 3.x would remove your own views: see [Upgrade from 3.x](#upgrade-from-3x) |
 | `KEYCLOAK_URL: … must be https://<host>/auth` | Your Keycloak answers at `/`. See [Your own Keycloak](#your-own-keycloak) |
 | `… would put the older … on the same database` | This installer is older than the installed OL-Hub: use the newer one |
