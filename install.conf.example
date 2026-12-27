@@ -1,54 +1,86 @@
-# OpenLegacy Hub on OpenShift - installer configuration.
-# Copy to install.conf and edit. Everything not set here is derived from the cluster or generated.
-# The installer asks for NAMESPACE and APPS when they are missing and it runs in a terminal.
+# OpenLegacy Hub on OpenShift - settings.
+# ./install.sh asks a few questions the first time and writes install.conf by itself. To prepare it by hand (for
+# scripts: ./install.sh -y), copy this file to install.conf. Everything not set here is derived from the cluster or
+# generated.
 
-# Namespace (created if missing)
+# Namespace (created if missing). To upgrade OpenLegacy Hub 3.x: the namespace it runs in; everything else about
+# that install (addresses, database, Keycloak) is read from the cluster.
 NAMESPACE=ol-hub
 
-# Optional apps to install, space separated. Mandatory components (postgres, keycloak, hub) are always installed.
+# Optional apps to install, space separated. The Hub, PostgreSQL and Keycloak are always installed.
 # Available: ol-integration ol-termiq ol-dataiq ol-dataiq-batch ol-appiq ol-next ol-spec ol-code ol-terminal ol-coreiq ol-atomiq
 # (the old names termiq, dataiq, dataiq-batch, appiq, coreiq, atomiq are still accepted)
-# Dependencies are added automatically (ol-termiq/ol-dataiq/ol-appiq -> ol-integration, ol-dataiq -> ol-dataiq-batch).
-APPS="ol-integration ol-termiq ol-next"
+# Apps that another app needs are added automatically (ol-termiq/ol-dataiq/ol-appiq -> ol-integration, ol-dataiq -> ol-dataiq-batch).
+APPS="ol-integration"
 
-# Tenant: a fresh Hub has none. With a master-licence key from OpenLegacy (a signed JWT, licenseType MASTER) the
-# installer creates the tenant + its master licence right after the Hub migration. Without it, no tenant is
-# created and the apps refuse requests until one exists (add it later: ./install.sh create-tenant).
+# The master-licence key from OpenLegacy (a .jwt file). Empty: give it later in the Hub, or with
+# ./install.sh activate-license <file>. The apps work only with a licence.
 MASTER_LICENSE_FILE=
+# Your company name (it names the tenant)
 TENANT_ORGANIZATION=OpenLegacy
 # Contact person stored on the tenant (any name or e-mail)
 TENANT_CONTACT=
-# Email of the Keycloak admin user ol-hub (default admin@openlegacy.com; empty = none)
+# E-mail of the administrator ol-hub (empty = none)
 HUB_ADMIN_EMAIL=admin@openlegacy.com
-# Tenant id (default: 4a6bfc5d-3bae-45a3-99b9-d1e255875adb, the built-in tenant whose admin
-# - Keycloak user ol-hub - the Hub and OL-Integration seed)
+# Tenant id (default: 4a6bfc5d-3bae-45a3-99b9-d1e255875adb, the built-in tenant whose administrator
+# - Keycloak user ol-hub - the Hub and OL-Integration know)
 TENANT_ID=
 
-# --- Optional overrides (leave empty to derive) -----------------------------------------------
-# Cluster apps domain (default: oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
-APPS_DOMAIN=
-# Public host names (default: <name>-<namespace>.<APPS_DOMAIN>)
-HUB_HOST=
-KEYCLOAK_HOST=
-# Storage class for PVCs (default: the cluster default)
-STORAGE_CLASS=
-# Extra hub-spa redirect URIs, space separated (the Hub and app routes are added automatically)
-EXTRA_REDIRECT_URIS=
-
-# External Postgres instead of the bundled one: set DB_HOST and DB_PASSWORD (the user needs CREATEDB-level
-# rights on DB_NAME to create schemas).
+# --- Your own PostgreSQL instead of the one in the namespace -----------------------------------------------------
+# Set DB_HOST. The user must own the (empty) database:  CREATE DATABASE <DB_NAME> OWNER <DB_USER>;
+# The password goes to the secret ol-db on the first run: give it here or as an environment variable that once
+# (DB_PASSWORD=... ./install.sh); afterwards the line can be empty again. An existing install cannot change DB_HOST.
 DB_HOST=
 DB_PORT=5432
 DB_NAME=postgres
 DB_USER=postgres
 DB_PASSWORD=
+# true = every connection to the database is encrypted (TLS)
+DB_SSL=false
+# CA certificate (.pem) of the server, when its certificate is not from a public authority (Amazon RDS, your own CA)
+DB_SSL_CA_FILE=
 
-# Pull secret for private registries (an existing kubernetes.io/dockerconfigjson secret in NAMESPACE)
+# --- Your own Keycloak instead of the one in the namespace -------------------------------------------------------
+# Its address up to and including /auth, e.g. https://sso.example.com/auth. The Hub always calls Keycloak under /auth
+# (Keycloak setting KC_HTTP_RELATIVE_PATH=/auth, or a proxy that publishes it there).
+# The installer never changes your Keycloak: it writes a realm file for you to import, and checks the settings.
+KEYCLOAK_URL=
+# Secret of client hub-client, when realm ol-hub exists there already. As with DB_PASSWORD: needed once.
+KEYCLOAK_CLIENT_SECRET=
+# Only when pods cannot use KEYCLOAK_URL: the address they use (same form, ends with /auth)
+KEYCLOAK_INTERNAL_URL=
+
+# --- Upgrade from 3.x --------------------------------------------------------------------------------------------
+# May the installer change the realm? auto = only in a Keycloak it installed itself, so never on an upgrade from 3.x:
+# it then lists what is missing. true = add the missing settings on every run. false = never.
+KEYCLOAK_MANAGE=auto
+# Back up the database to generated/ before the upgrade (false: you have your own backup)
+UPGRADE_BACKUP=true
+
+# --- Optional overrides (leave empty to derive) ------------------------------------------------------------------
+# Cluster apps domain (default: oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')
+APPS_DOMAIN=
+# Public host names (default: <name>-<namespace>.<APPS_DOMAIN>)
+HUB_HOST=
+KEYCLOAK_HOST=
+# Storage class for volumes (default: the cluster default)
+STORAGE_CLASS=
+# CPU limit per container (empty: none, or 1 when a quota of the namespace demands a limit)
+CPU_LIMIT=
+# Network policies that let the parts of the Hub reach each other: auto (where the namespace blocks traffic by default),
+# true or false
+NETWORK_POLICIES=auto
+# Extra sign-in addresses (hub-spa redirect URIs), space separated (the Hub and app addresses are added automatically)
+EXTRA_REDIRECT_URIS=
+
+# --- Images (images.conf) ----------------------------------------------------------------------------------------
+# A cluster without internet: your registry with a copy of the images (./install.sh list-images)
+IMAGE_REGISTRY=
+# Pull secret for a private registry (an existing kubernetes.io/dockerconfigjson secret in NAMESPACE)
 IMAGE_PULL_SECRET=
+# One image: IMAGE_OL_INTEGRATION=..., see images.conf
 
-# Image overrides, e.g. IMAGE_OL_INTEGRATION=..., see images.conf
-
-# --- OL-Integration RBAC ---------------------------------------------------------------------------------
+# --- OL-Integration RBAC -----------------------------------------------------------------------------------------
 # Who answers RBAC (roles, groups, grants) with OL-Integration installed. It depends on the Hub version:
 #   Hub 4.0.3 and earlier: legacy - OL-Integration's own schemas are the authority.
 #   Hub 4.0.4 and later:   hub    - the Hub is the authority; the installer also sets OL_GROUP_EVENTS_ENABLED=true and

@@ -4,3 +4,6 @@ install.conf
 # master-licence keys
 *.jwt
 master-license*
+# saved credentials (encrypted) and the previous licence
+ol-hub-credentials.enc*
+*.previous

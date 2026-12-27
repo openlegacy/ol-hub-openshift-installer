@@ -17,7 +17,7 @@ env:
   KEYCLOAK_CLIENT_ID: hub-spa
   KEYCLOAK_TRUST_ALL_SSL: "true"
   OL_HUB_BACKOFFICE_URL: "{{ .Values.global.hubInternal }}/backoffice"
-  AUTH_DOMAIN: "https://{{ .Values.global.keycloakHost }}"
+  AUTH_DOMAIN: "{{ .Values.global.keycloakOrigin }}"
   OL_MCP_BASE_URL: "https://{{ .Values.global.hubHost }}/coreiq"   # MCP through the Hub gateway
   OL_DB_SCHEMA: coreiq
   # Where a user's Hub tenant roles are read (a Hub tenant admin is a CoreIQ admin). CoreIQ's ol-common falls back

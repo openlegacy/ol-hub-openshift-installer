@@ -1,5 +1,6 @@
 {{- $root := . }}
 {{- $g := .Values.global }}
+{{- $ca := and .Values.envFromDb $g.db $g.db.caConfigMap }}
 {{- $svc := include "ol-app.svc" . }}
 {{- $pvc := default (printf "%s-data" .Values.name) .Values.persistence.claimName }}
 {{- if .Values.persistence.enabled }}
@@ -34,6 +35,9 @@ spec:
   template:
     metadata:
       labels: {app: {{ .Values.name }}}
+      {{- if $ca }}
+      annotations: {openlegacy.com/db-ca: {{ $g.db.caHash | quote }}}
+      {{- end }}
     spec:
       # no <SVC>_PORT=tcp://... env from the namespace's Services: it collides with the gateway's own
       # <APP>_PORT vars (HUB-EMBEDDED-GATEWAY-RUNBOOK.md, "invalid port in upstream")
@@ -41,8 +45,32 @@ spec:
       {{- with $g.imagePullSecret }}
       imagePullSecrets: [{name: {{ . }}}]
       {{- end }}
+      {{- if $ca }}
+      # Java's truststore with the CA of the customer's database added (built with the Hub image: it has keytool)
+      initContainers:
+        - name: db-ca
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          image: {{ $g.hubImage }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bash, -ec]
+          args:
+            - |
+              cd /trust && cp "$JAVA_HOME/lib/security/cacerts" cacerts && chmod u+w cacerts
+              cp /db-ca/ca.crt ca.crt
+              awk '/BEGIN CERTIFICATE/ {n++} n {print > ("db-" n ".pem")}' /db-ca/ca.crt
+              for f in db-*.pem; do
+                "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias "$f" -file "$f" -keystore cacerts -storepass changeit
+              done
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi{{ with $g.cpuLimit }}, cpu: {{ . | quote }}{{ end }}}}
+          volumeMounts:
+            - {name: db-ca, mountPath: /db-ca}
+            - {name: trust, mountPath: /trust}
+      {{- end }}
+      automountServiceAccountToken: false      # nothing here calls the Kubernetes API
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: {{ .Values.name }}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           image: {{ required (printf "image is required for %s" .Values.name) .Values.image }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           {{- with .Values.args }}
@@ -63,10 +91,17 @@ spec:
             {{- /* An entry that renders empty is left out, so the app sees it unset rather than "" */}}
             {{- range $k := keys .Values.env | sortAlpha }}
             {{- $v := tpl (toString (index $root.Values.env $k)) $root }}
+            {{- if and $ca (eq $k "JAVA_TOOL_OPTIONS") }}{{ $v = printf "%s -Djavax.net.ssl.trustStore=/trust/cacerts" $v }}{{ end }}
             {{- if $v }}
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
+            {{- end }}
+            {{- if $ca }}
+            {{- if not .Values.env.JAVA_TOOL_OPTIONS }}
+            - {name: JAVA_TOOL_OPTIONS, value: "-Djavax.net.ssl.trustStore=/trust/cacerts"}
+            {{- end }}
+            - {name: NODE_EXTRA_CA_CERTS, value: /trust/ca.crt}
             {{- end }}
             {{- range $k := keys .Values.dbEnv | sortAlpha }}
             - name: {{ $k }}
@@ -98,9 +133,14 @@ spec:
             httpGet: {path: {{ .Values.probes.path }}, port: http}
             periodSeconds: 20
             failureThreshold: 3
-          resources: {{- toYaml .Values.resources | nindent 12 }}
-          {{- if or (and .Values.persistence.enabled .Values.persistence.mounts) .Values.emptyDirs }}
+          {{- $res := deepCopy .Values.resources }}
+          {{- with $g.cpuLimit }}{{ $_ := set $res.limits "cpu" . }}{{ end }}     # only where the namespace demands one
+          resources: {{- toYaml $res | nindent 12 }}
+          {{- if or (and .Values.persistence.enabled .Values.persistence.mounts) .Values.emptyDirs $ca }}
           volumeMounts:
+            {{- if $ca }}
+            - {name: trust, mountPath: /trust, readOnly: true}
+            {{- end }}
             {{- if .Values.persistence.enabled }}
             {{- range .Values.persistence.mounts }}
             - name: data
@@ -114,8 +154,12 @@ spec:
             - {name: scratch-{{ $i }}, mountPath: {{ $p }}}
             {{- end }}
           {{- end }}
-      {{- if or .Values.persistence.enabled .Values.emptyDirs }}
+      {{- if or .Values.persistence.enabled .Values.emptyDirs $ca }}
       volumes:
+        {{- if $ca }}
+        - {name: db-ca, configMap: {name: {{ $g.db.caConfigMap }}}}
+        - {name: trust, emptyDir: {}}
+        {{- end }}
         {{- if .Values.persistence.enabled }}
         - name: data
           persistentVolumeClaim: {claimName: {{ $pvc }}}

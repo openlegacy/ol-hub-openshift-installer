@@ -1,36 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers: logging, prompts, configuration, the app catalog.
-
-C_RESET=$'\033[0m'; C_BLUE=$'\033[1;36m'; C_GREEN=$'\033[0;32m'; C_YELLOW=$'\033[1;33m'; C_RED=$'\033[0;31m'
-[[ -t 1 ]] || { C_RESET=; C_BLUE=; C_GREEN=; C_YELLOW=; C_RED=; }
-
-log()     { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*"; }
-info()    { log "${C_BLUE}INFO${C_RESET}  $*"; }
-ok()      { log "${C_GREEN}OK${C_RESET}    $*"; }
-warn()    { log "${C_YELLOW}WARN${C_RESET}  $*" >&2; }
-die()     { log "${C_RED}ERROR${C_RESET} $*" >&2; exit 1; }
-section() { printf '\n%s== %s ==%s\n' "$C_BLUE" "$*" "$C_RESET"; }
-
-interactive() { [[ -t 0 && -t 1 && "${ASSUME_YES:-false}" != true ]]; }
-
-ask() {   # ask VAR "question" "default"
-  local __var=$1 __q=$2 __def=${3:-} __ans
-  if interactive; then
-    read -r -e -p "$__q${__def:+ [$__def]}: " __ans || true
-    printf -v "$__var" '%s' "${__ans:-$__def}"
-  else
-    printf -v "$__var" '%s' "$__def"
-  fi
-}
-
-confirm() {   # confirm "question" -> 0 on yes
-  [[ "${ASSUME_YES:-false}" == true ]] && return 0
-  interactive || return 0
-  local a; read -r -p "$1 [y/N]: " a || true
-  [[ "${a,,}" == y || "${a,,}" == yes ]]
-}
-
-need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required but not installed."; }
+# Shared helpers: the app catalog and the configuration (messages and questions: lib/ui.sh).
 
 # kubectl-style calls in files shared with the EKS installer (lib/carry.sh) - oc here
 kube() { oc "$@"; }
@@ -77,14 +46,71 @@ declare -A APP_CARRY=(
   [ol-integration]="/home/ubuntu/ol-hub-tenant-artifacts /home/ubuntu/.ol"
 )
 
+# The name people know
+app_name() {
+  case $1 in
+    ol-hub)           echo "OpenLegacy Hub" ;;
+    keycloak)         echo "Keycloak" ;;
+    postgres)         echo "PostgreSQL" ;;
+    ol-integration)   echo "OL Integration" ;;
+    ol-dataiq-batch)  echo "DataIQ batch" ;;
+    ol-termiq)        echo "TermIQ" ;;
+    ol-dataiq)        echo "DataIQ" ;;
+    ol-appiq)         echo "AppIQ" ;;
+    ol-next)          echo "OL Next" ;;
+    ol-agent-runtime) echo "Agent runtime" ;;
+    ol-spec)          echo "OL Spec" ;;
+    ol-code)          echo "OL Code" ;;
+    ol-terminal)      echo "OL Terminal" ;;
+    ol-coreiq)        echo "CoreIQ" ;;
+    ol-atomiq)        echo "AtomIQ" ;;
+    *)                echo "$1" ;;
+  esac
+}
+app_names() { local a out=""; for a in $1; do out="${out:+$out, }$(app_name "$a")"; done; printf '%s' "${out:-none}"; }
+
+# The apps this installer has an image for (ol-agent-runtime has no public one: IMAGE_OL_AGENT_RUNTIME)
+installable_apps() { local a out=""; for a in "${APP_ORDER[@]}"; do [[ -z "$(app_image "$a")" ]] || out="$out $a"; done; trim "$out"; }
+
+# Every app on its own row, [x] for the ones that will be installed
+app_checklist() {   # app_checklist "<chosen apps>"
+  local a mark
+  printf '     Apps   ([x] = will be installed)\n'
+  for a in $(installable_apps); do
+    # shellcheck disable=SC2086
+    mark="[ ]"; if in_list "$a" $1; then mark="[x]"; fi
+    printf '       %s %s\n' "$mark" "$(app_name "$a")"
+  done
+}
+
+# The memory a component requests from the scheduler, in MB ("requests: {cpu: ..., memory: 1Gi}")
+mem_request_mb() {   # mem_request_mb <values file>
+  sed -n 's/^ *requests: *{.*memory: *\([0-9]*\)\([MG]\)i.*/\1 \2/p' "$1" | head -1 | { read -r n u || true; [[ "${u:-M}" == G ]] && echo $((n * 1024)) || echo "${n:-0}"; }
+}
+mb_to_gb() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
+
 app_obj() { echo "${APP_OLD_NAME[$1]:-$1}"; }   # prefix of the app's Service / secret names
 
-canonical_app() { local a=$1; echo "${APP_FROM_ALIAS[$a]:-$a}"; }   # termiq -> ol-termiq
+canonical_app() { local a=${1,,}; [[ "$a" != olspec ]] || a=ol-spec; echo "${APP_FROM_ALIAS[$a]:-$a}"; }   # termiq -> ol-termiq
+
+# Every Helm release in NAMESPACE, whatever its state (JSON). When they cannot be read, stop: "nothing is installed"
+# would be a wrong answer, and a fresh install over an existing one the result.
+releases_json() {
+  local out e
+  if snapped; then printf '%s' "$SNAP_REL"; return 0; fi
+  if out=$(helm -n "$NAMESPACE" list -o json 2>/dev/null); then printf '%s' "${out:-[]}"; return 0; fi
+  # a namespace that is not there yet: a normal user gets "forbidden" for it
+  if ! e=$(oc get project "$NAMESPACE" -o name 2>&1) && grep -qiE 'not ?found|forbidden' <<<"$e"; then printf '[]'; return 0; fi
+  e=$(helm -n "$NAMESPACE" list -o json 2>&1 >/dev/null || true)
+  ! grep -qi forbidden <<<"$e" || die "your user may not read namespace $NAMESPACE. Ask your cluster administrator for the role 'edit' there (README.md > For the cluster administrator)"
+  die "cannot read what is installed in $NAMESPACE: ${e:-no answer from the cluster}"
+}
+releases() { local j; j=$(releases_json) || exit 1; jq -r '.[].name' <<<"$j"; }
 
 # Apps already installed in NAMESPACE (Helm releases under the new or the old name) -> stdout, install order
 installed_apps() {
   [[ -n "${NAMESPACE:-}" ]] || return 0
-  local rels a; rels=$(helm -n "$NAMESPACE" list -q 2>/dev/null || true)
+  local rels a; rels=$(releases) || exit 1
   for a in "${APP_ORDER[@]}"; do
     if grep -qx -- "$a" <<<"$rels" || { [[ -n "${APP_ALIAS[$a]:-}" ]] && grep -qx -- "${APP_ALIAS[$a]}" <<<"$rels"; }; then echo "$a"; fi
   done
@@ -93,7 +119,7 @@ installed_apps() {
 
 # Helm release of an app: its existing release (new or old name), else the new name
 app_release() {
-  local a=$1 rels; rels=$(helm -n "$NAMESPACE" list -q 2>/dev/null || true)
+  local a=$1 rels; rels=$(releases) || exit 1
   if [[ -n "${APP_ALIAS[$a]:-}" ]] && ! grep -qx -- "$a" <<<"$rels" && grep -qx -- "${APP_ALIAS[$a]}" <<<"$rels"; then
     echo "${APP_ALIAS[$a]}"
   else
@@ -123,7 +149,7 @@ resolve_apps() {
     changed=false
     for a in "${want[@]}"; do
       for d in ${APP_DEPS[$a]:-}; do
-        if ! in_list "$d" "${want[@]}"; then want+=("$d"); changed=true; info "Adding '$d' (required by '$a')"; fi
+        if ! in_list "$d" "${want[@]}"; then want+=("$d"); changed=true; [[ "${QUIET_RESOLVE:-false}" == true ]] || info "Adding $(app_name "$d") ($d), needed by $(app_name "$a")"; fi
       done
     done
   done
@@ -133,64 +159,127 @@ resolve_apps() {
 }
 
 # ---- configuration -------------------------------------------------------------------------------
+# set_conf KEY VALUE: change (or add) one line in install.conf
+set_conf() {
+  local key=$1 val=$2 tmp="$CONF_FILE.tmp.$$"
+  [[ -f "$CONF_FILE" ]] || ( umask 077; tr -d '\r' < "$ROOT/install.conf.example" > "$CONF_FILE" )
+  ( umask 077; tr -d '\r' < "$CONF_FILE" | V="$key=\"$val\"" awk -v k="$key" '
+      index($0, k "=") == 1 && !done { print ENVIRON["V"]; done = 1; next }
+      { print }
+      END { if (!done) print ENVIRON["V"] }' > "$tmp" )
+  mv "$tmp" "$CONF_FILE"
+}
+safe_text() { [[ "$1" != *[\"\'\$\\\`]* ]]; }   # a value that goes into install.conf, JSON and SQL
+
 load_config() {
   # shellcheck source=/dev/null
   source "$ROOT/images.conf"
+  CONF_EXISTS=false
+  # given for this run (DB_PASSWORD=... ./install.sh): it wins over install.conf, also over an empty line there
+  local v; local -A given=()
+  for v in DB_PASSWORD KEYCLOAK_CLIENT_SECRET KEYCLOAK_MANAGE; do [[ -z "${!v:-}" ]] || given[$v]=${!v}; done
   if [[ -f "$CONF_FILE" ]]; then
     # shellcheck source=/dev/null
-    source "$CONF_FILE"; info "Config: $CONF_FILE"
-  else
-    info "No $CONF_FILE - using defaults and prompts (template: install.conf.example)"
+    source <(tr -d '\r' < "$CONF_FILE"); CONF_EXISTS=true
   fi
+  for v in "${!given[@]}"; do printf -v "$v" '%s' "${given[$v]}"; done
   : "${NAMESPACE:=}" "${APPS:=__unset__}" "${APPS_DOMAIN:=}" "${HUB_HOST:=}" "${KEYCLOAK_HOST:=}"
   : "${STORAGE_CLASS:=}" "${EXTRA_REDIRECT_URIS:=}" "${IMAGE_PULL_SECRET:=}"
-  : "${DB_HOST:=}" "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}" "${DB_PASSWORD:=}"
-  : "${IMAGE_PULL_POLICY:=Always}"
+  : "${DB_HOST:=}" "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}" "${DB_PASSWORD:=}" "${DB_SSL:=false}" "${DB_SSL_CA_FILE:=}" "${CPU_LIMIT:=}" "${NETWORK_POLICIES:=auto}"
+  # Your own Keycloak (lib/keycloak.sh): its address up to and including /auth, and the secret of client hub-client
+  : "${KEYCLOAK_URL:=}" "${KEYCLOAK_INTERNAL_URL:=}" "${KEYCLOAK_CLIENT_SECRET:=}"
+  : "${KEYCLOAK_MANAGE:=auto}" "${UPGRADE_BACKUP:=true}"
+  : "${IMAGE_PULL_POLICY:=Always}" "${IMAGE_REGISTRY:=}"
+  [[ -z "$NAMESPACE_OPT" ]] || NAMESPACE=$NAMESPACE_OPT
+  if [[ -n "$IMAGE_REGISTRY" ]]; then   # a mirror of public.ecr.aws, for clusters without internet
+    IMAGE_REGISTRY=${IMAGE_REGISTRY%/}
+    for v in ${!IMAGE_@}; do [[ "${!v}" != public.ecr.aws/* ]] || printf -v "$v" '%s' "$IMAGE_REGISTRY/${!v#public.ecr.aws/}"; done
+  fi
   # Who owns RBAC once OL-Integration is attached (README, integration_rbac): auto = from the IMAGE_HUB tag,
   # legacy = OL-Integration's data_<tenant> (Hub 4.0.3 and earlier), hub = the Hub (Hub 4.0.4 and later)
   : "${OL_INTEGRATION_RBAC:=auto}"
   : "${MASTER_LICENSE_FILE:=}" "${TENANT_ORGANIZATION:=OpenLegacy}" "${TENANT_CONTACT:=}" "${TENANT_ID:=}" "${HUB_ADMIN_EMAIL=admin@openlegacy.com}"
   CONF_TENANT_ID=$TENANT_ID   # read_tenant() overwrites TENANT_ID with what it finds in the database
-  if [[ -n "$MASTER_LICENSE_FILE" ]]; then
-    [[ "$MASTER_LICENSE_FILE" == /* ]] || MASTER_LICENSE_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/$MASTER_LICENSE_FILE"
-    [[ -f "$MASTER_LICENSE_FILE" ]] || die "MASTER_LICENSE_FILE '$MASTER_LICENSE_FILE' not found"
+  if [[ -n "$DB_SSL_CA_FILE" && "$DB_SSL_CA_FILE" != /* ]]; then
+    DB_SSL_CA_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${DB_SSL_CA_FILE#./}"
+  fi
+  if [[ -n "$MASTER_LICENSE_FILE" && "$MASTER_LICENSE_FILE" != /* ]]; then
+    MASTER_LICENSE_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${MASTER_LICENSE_FILE#./}"
   fi
   [[ "$TENANT_ORGANIZATION$TENANT_CONTACT" != *'$'* ]] || die "TENANT_ORGANIZATION / TENANT_CONTACT must not contain '\$'"
-  [[ "$OL_INTEGRATION_RBAC" == auto || "$OL_INTEGRATION_RBAC" == legacy || "$OL_INTEGRATION_RBAC" == hub ]] ||
+  in_list "$OL_INTEGRATION_RBAC" auto legacy hub ||
     die "OL_INTEGRATION_RBAC must be auto, legacy (Hub 4.0.3 and earlier) or hub (Hub 4.0.4 and later)"
+  in_list "$DB_SSL" true false || die "DB_SSL must be true or false"
+  in_list "$UPGRADE_BACKUP" true false || die "UPGRADE_BACKUP must be true or false"
+  in_list "$KEYCLOAK_MANAGE" auto true false || die "KEYCLOAK_MANAGE must be auto, true or false"
   # add/remove pass their own app list; it wins over APPS from install.conf
   [[ -n "${APPS_OVERRIDE+x}" ]] && APPS=$APPS_OVERRIDE
+  return 0
+}
 
-  [[ -n "$NAMESPACE" ]] || ask NAMESPACE "Namespace" "ol-hub"
-  [[ -n "$NAMESPACE" ]] || die "NAMESPACE is required"
+# The database an install uses is fixed once it exists (secret ol-db): a changed or lost DB_HOST in install.conf must
+# not start a second, empty one beside it
+installed_database() {
+  local h; h=$(secret_value ol-db OL_DB_HOST)
+  [[ -n "$h" ]] && exists_deploy ol-hub || return 0
+  if [[ -n "$DB_HOST" && "$DB_HOST" != "$h" ]]; then
+    die "$NAMESPACE uses database $h, but $(basename "$CONF_FILE") says DB_HOST=$DB_HOST. Moving to another database is not something a re-run can do: put DB_HOST=$h back"
+  fi
+  DB_HOST=$h; DB_PORT=$(secret_value ol-db OL_DB_PORT); DB_NAME=$(secret_value ol-db OL_DB_NAME); DB_USER=$(secret_value ol-db OL_DB_USER)
+}
+
+# Everything that follows from the settings and from what the namespace already holds
+finalize_config() {
+  [[ -n "$NAMESPACE" ]] || die "NAMESPACE is not set: run ./install.sh in a terminal, or set it in $(basename "$CONF_FILE")"
+  [[ "$NAMESPACE" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "NAMESPACE '$NAMESPACE' is not a valid name (small letters, digits and -)"
+  if [[ -n "$MASTER_LICENSE_FILE" && ! -f "$MASTER_LICENSE_FILE" ]] && in_list "$CMD" install create-tenant activate-license; then
+    die "MASTER_LICENSE_FILE '$MASTER_LICENSE_FILE' not found"
+  fi
   # Apps already installed always stay selected: a re-run never switches an installed app off in the Hub
   # (use ./install.sh remove <app> for that)
+  snapped || snapshot_on
+  releases_json >/dev/null      # stops here, once, when the namespace cannot be read
   mapfile -t INSTALLED_APPS < <(installed_apps)
-  if [[ "$APPS" == "__unset__" ]]; then
-    APPS=""
-    if interactive && [[ "${NO_PROMPT_APPS:-false}" != true ]]; then
-      section "Optional apps"
-      local a ans
-      for a in "${APP_ORDER[@]}"; do
-        if in_list "$a" "${INSTALLED_APPS[@]}"; then printf '  %-15s installed\n' "$a"; continue; fi
-        read -r -p "  install $a? [y/N]: " ans || true
-        [[ "${ans,,}" == y* ]] && APPS+=" $a"
-      done
-    fi
-  fi
+  [[ "$APPS" != __unset__ ]] || APPS=""
+  detect_legacy
+  installed_database
+  [[ "$LEGACY" != pending ]] || APPS="$APPS ol-integration"   # 3.x always had it; its projects need it
   APPS="$APPS ${INSTALLED_APPS[*]}"
   resolve_apps
 
-  BUNDLED_DB=true; [[ -n "$DB_HOST" ]] && BUNDLED_DB=false
-  [[ "$BUNDLED_DB" == true ]] && DB_HOST=hub-enterprise-postgres
-  [[ "$BUNDLED_DB" == false && -z "$DB_PASSWORD" ]] && die "DB_PASSWORD is required with an external DB_HOST"
-  return 0
+  DB_MODE=bundled
+  if [[ -n "$DB_HOST" && "$DB_HOST" != hub-enterprise-postgres ]]; then DB_MODE=external; fi
+  if [[ "$LEGACY" != no ]]; then legacy_settings; fi
+  if [[ "$DB_MODE" == external ]]; then
+    BUNDLED_DB=false
+    if [[ -n "$DB_SSL_CA_FILE" ]]; then
+      [[ "$DB_SSL" == true ]] || die "DB_SSL_CA_FILE is set, but DB_SSL is not true"
+      in_list "$CMD" install add upgrade || DB_SSL_CA_FILE=""      # the others use what the namespace has
+      [[ -z "$DB_SSL_CA_FILE" ]] || ca_file_ok "$DB_SSL_CA_FILE" || die "DB_SSL_CA_FILE: $CA_ERR"
+    fi
+    [[ -n "$DB_PASSWORD" || -n "$(secret_value ol-db OL_DB_PASSWORD)" || "$DRY_RUN" == true ]] ||
+      die "DB_PASSWORD is required with an external DB_HOST (install.conf, or the environment)"
+  else
+    BUNDLED_DB=true; DB_HOST=hub-enterprise-postgres
+    [[ "$DB_SSL" != true ]] || die "DB_SSL=true is for an external database (DB_HOST)"
+  fi
+  derive_hosts
+  derive_keycloak
+  in_list "$CMD" status logs credentials check-keycloak menu || snapshot_off      # these only look
 }
 
 derive_hosts() {
   if [[ -z "$APPS_DOMAIN" ]]; then
-    APPS_DOMAIN=$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null || true)
-    [[ -n "$APPS_DOMAIN" ]] || die "Cannot read the cluster apps domain - set APPS_DOMAIN in install.conf"
+    APPS_DOMAIN=$SNAP_DOMAIN
+    [[ -n "$APPS_DOMAIN" ]] || APPS_DOMAIN=$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null || true)
+    # a normal user may not read that: ask for a Route without a host (nothing is created), the cluster fills it in
+    [[ -n "$APPS_DOMAIN" ]] || APPS_DOMAIN=$(oc -n "$NAMESPACE" create route edge ol-domain --service=ol-domain --port=80 \
+      --dry-run=server -o jsonpath='{.spec.host}' 2>/dev/null | sed -n "s/^ol-domain-$NAMESPACE\\.//p" || true)
+    if [[ -z "$APPS_DOMAIN" ]] && interactive; then
+      ask APPS_DOMAIN "Domain of the cluster's Routes (your user may not read it), e.g. apps.cluster.example.com" ""
+      [[ ! "$APPS_DOMAIN" =~ ^[a-z0-9.-]+$ ]] || set_conf APPS_DOMAIN "$APPS_DOMAIN"
+    fi
+    [[ "$APPS_DOMAIN" =~ ^[a-z0-9.-]+$ ]] || die "your user may not read the domain of the cluster's Routes. Ask your cluster administrator, and set APPS_DOMAIN=apps.<...> in $(basename "$CONF_FILE")"
   fi
   : "${HUB_HOST:=ol-hub-${NAMESPACE}.${APPS_DOMAIN}}"
   : "${KEYCLOAK_HOST:=keycloak-${NAMESPACE}.${APPS_DOMAIN}}"

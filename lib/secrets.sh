@@ -11,6 +11,7 @@ gen_pk_sign() { printf '{base64}%s' "$(openssl genpkey -algorithm RSA -pkeyopt r
 # ensure_secret NAME KEY=generator-or-literal ...
 #   KEY=@hex:32 | @alnum:24 | @b64url:32 | @pksign  -> generated
 #   KEY=value                                       -> literal (used only when the key is missing)
+SECRETS_CREATED=""
 ensure_secret() {
   local name=$1; shift
   local tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
@@ -37,18 +38,43 @@ ensure_secret() {
       '{apiVersion:"v1",kind:"Secret",type:"Opaque",metadata:{name:$n,labels:{"app.kubernetes.io/part-of":"ol-hub"}},data:$d}' \
       > "$tmp/s.json"
     oc -n "$NAMESPACE" create -f "$tmp/s.json" >/dev/null
-    ok "secret/$name created ($added keys)"
+    ok "secret/$name created"; SECRETS_CREATED+=" $name "
   elif (( added > 0 )); then
     jq -n --argjson d "$patch" '{data:$d}' > "$tmp/p.json"
     oc -n "$NAMESPACE" patch secret "$name" --type=merge --patch-file "$tmp/p.json" >/dev/null
-    ok "secret/$name: added $added missing key(s)"
+    [[ "$SECRETS_CREATED" == *" $name "* ]] || ok "secret/$name: added $added missing key(s)"
   else
-    info "secret/$name exists - unchanged"
+    SECRETS_KEPT=$((${SECRETS_KEPT:-0} + 1))
   fi
   rm -rf "$tmp"
 }
 
-secret_value() { oc -n "$NAMESPACE" get secret "$1" -o jsonpath="{.data.$2}" 2>/dev/null | base64 -d; }
+secret_value() {
+  if snapped; then jq -r --arg n "$1" --arg k "$2" '.[$n].data[$k] // empty' <<<"$SNAP_SECRETS" | base64 -d 2>/dev/null || true
+  else oc -n "$NAMESPACE" get secret "$1" -o jsonpath="{.data.$2}" 2>/dev/null | base64 -d 2>/dev/null || true; fi
+}
+
+# secret_add_missing <name> <file with a JSON object key -> base64 value>: adds the keys that are not there yet
+secret_add_missing() {
+  local tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
+  if oc -n "$NAMESPACE" get secret "$1" -o json > "$tmp/now.json" 2>/dev/null; then
+    jq -n --slurpfile n "$tmp/now.json" --slurpfile d "$2" '{data:($d[0] | with_entries(select(.key as $k | ($n[0].data // {}) | has($k) | not)))}' > "$tmp/p.json"
+    [[ "$(jq '.data | length' "$tmp/p.json")" == 0 ]] || oc -n "$NAMESPACE" patch secret "$1" --type=merge --patch-file "$tmp/p.json" >/dev/null
+  else
+    jq --arg n "$1" '{apiVersion:"v1",kind:"Secret",type:"Opaque",metadata:{name:$n,labels:{"app.kubernetes.io/part-of":"ol-hub"}},data:.}' "$2" > "$tmp/s.json"
+    oc -n "$NAMESPACE" create -f "$tmp/s.json" >/dev/null
+  fi
+  rm -rf "$tmp"
+}
+
+# secret_set <name> <key> < value : replaces one value. Only for values that are settings (never encryption keys).
+secret_set() {
+  local tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
+  cat > "$tmp/v"
+  jq -n --arg k "$2" --rawfile v "$tmp/v" '{data:{($k):($v|@base64)}}' > "$tmp/p.json"
+  oc -n "$NAMESPACE" patch secret "$1" --type=merge --patch-file "$tmp/p.json" >/dev/null
+  rm -rf "$tmp"
+}
 
 # DataIQ decodes its key as base64url (ol-common AesEncryption). Earlier installs stored plain base64, and a
 # key holding '+' or '/' failed every encrypt and decrypt ("Password encryption failed").
@@ -71,20 +97,44 @@ repair_dataiq_key() {
 
 # Every secret the selected install needs
 ensure_all_secrets() {
-  section "Secrets"
+  SECRETS_KEPT=0
+  if [[ "$LEGACY" != no ]]; then legacy_carry_secrets; fi
   local dbpw=@alnum:24
   [[ -n "$DB_PASSWORD" ]] && dbpw=$DB_PASSWORD
   # One DB secret for everything: the same OL_DB_* names are read by the Hub and every app (envFrom)
   ensure_secret ol-db OL_DB_TYPE=postgres OL_DB_HOST="$DB_HOST" OL_DB_PORT="$DB_PORT" OL_DB_NAME="$DB_NAME" \
     OL_DB_USER="$DB_USER" OL_DB_PASSWORD="$dbpw"
-  ensure_secret ol-keycloak-admin username=admin password=@alnum:24
+  DB_ACCESS_CHANGED=false      # a new password or TLS setting: the running pods read it only at start
+  if [[ "$DB_MODE" == external && -n "$DB_PASSWORD" && "$(secret_value ol-db OL_DB_PASSWORD)" != "$DB_PASSWORD" ]]; then
+    printf '%s' "$DB_PASSWORD" | secret_set ol-db OL_DB_PASSWORD; DB_ACCESS_CHANGED=true
+    ok "secret/ol-db: the new DB_PASSWORD"
+  fi
+  if [[ "$(secret_value ol-db OL_DB_FORCE_SSL)" != "$DB_SSL" ]] &&
+     [[ "$DB_SSL" != false || -n "$(secret_value ol-db OL_DB_FORCE_SSL)" ]]; then
+    printf '%s' "$DB_SSL" | secret_set ol-db OL_DB_FORCE_SSL; DB_ACCESS_CHANGED=true
+  fi
+  if [[ -n "$DB_SSL_CA_FILE" ]]; then
+    oc -n "$NAMESPACE" create configmap "$DB_CA_CONFIGMAP" --from-file=ca.crt="$DB_SSL_CA_FILE" --dry-run=client -o yaml \
+      | oc -n "$NAMESPACE" apply -f - >/dev/null 2>&1 || die "could not store the CA certificate of the database (configmap $DB_CA_CONFIGMAP)"
+  fi
   # Hub secrets; KEYCLOAK_MANAGEMENT_CLIENT_SECRET is also the realm's hub-client secret
   ensure_secret ol-hub-secrets OL_HUB_ENCRYPT_SECRET=@alnum:32 OL_HUB_PK_API_KEY_SIGN=@pksign \
-    OL_INTERNAL_SERVICE_SECRET=@hex:32 KEYCLOAK_MANAGEMENT_CLIENT_SECRET=@alnum:32
-  [[ "$(integration_rbac)" == hub ]] && ensure_integration_app_key
-  ensure_secret ol-hub-admin-user username="$HUB_ADMIN_USER" password=@alnum:20
-  if [[ "$(secret_value ol-hub-admin-user username)" != "$HUB_ADMIN_USER" ]]; then   # installs made before the fixed admin
-    oc -n "$NAMESPACE" patch secret ol-hub-admin-user --type=merge -p "{\"stringData\":{\"username\":\"$HUB_ADMIN_USER\"}}" >/dev/null
+    OL_INTERNAL_SERVICE_SECRET=@hex:32 "KEYCLOAK_MANAGEMENT_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:-@alnum:32}"
+  if [[ -n "$KEYCLOAK_CLIENT_SECRET" && "$(secret_value ol-hub-secrets KEYCLOAK_MANAGEMENT_CLIENT_SECRET)" != "$KEYCLOAK_CLIENT_SECRET" ]]; then
+    printf '%s' "$KEYCLOAK_CLIENT_SECRET" | secret_set ol-hub-secrets KEYCLOAK_MANAGEMENT_CLIENT_SECRET
+    ok "secret/ol-hub-secrets: the new KEYCLOAK_CLIENT_SECRET"
+    local d; for d in ol-hub ol-integration; do   # they read it only at start
+      oc -n "$NAMESPACE" rollout restart "deploy/$d" >/dev/null 2>&1 && info "restarted deploy/$d"
+    done
+  fi
+  if [[ "$(integration_rbac)" == hub ]]; then ensure_integration_app_key; fi
+  # A Keycloak taken over from 3.x has its own administrator and its own password for user ol-hub: no invented ones
+  if [[ "$KC_MODE" == bundled ]]; then ensure_secret ol-keycloak-admin username=admin password=@alnum:24; fi
+  if [[ "$KC_MODE" != existing ]]; then
+    ensure_secret ol-hub-admin-user username="$HUB_ADMIN_USER" password=@alnum:20
+    if [[ "$(secret_value ol-hub-admin-user username)" != "$HUB_ADMIN_USER" ]]; then   # installs made before the fixed admin
+      oc -n "$NAMESPACE" patch secret ol-hub-admin-user --type=merge -p "{\"stringData\":{\"username\":\"$HUB_ADMIN_USER\"}}" >/dev/null
+    fi
   fi
 
   local a
@@ -101,6 +151,7 @@ ensure_all_secrets() {
       ol-spec|ol-agent-runtime) ensure_secret ol-agent-runtime-secrets AGENT_RUNTIME_TOKEN=@hex:32 ;;
     esac
   done
+  (( SECRETS_KEPT == 0 )) || info "$SECRETS_KEPT secret(s) from before kept as they are"
 }
 
 # ./install.sh set-secret <app> KEY=VALUE  - set one key of <app>-secrets and restart the app

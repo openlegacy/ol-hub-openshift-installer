@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# What the cluster says: why a pod does not start, how much memory is free, what a component is doing.
+
+image_tag() { local t=${1##*/}; printf '%s' "${t#*:}"; }
+quantity_mb() {   # 4G, 10Gi, 512Mi, 1073741824 -> MB
+  awk -v q="$1" 'BEGIN { n=q+0; u=q; gsub(/[0-9.]/,"",u);
+    f["Ki"]=1/1024; f["Mi"]=1; f["Gi"]=1024; f["Ti"]=1048576; f["K"]=f["k"]=1/1048.576; f["M"]=0.953674; f["G"]=953.674; f["T"]=953674; f[""]=1/1048576;
+    printf "%d", n*f[u] }'
+}
+
+# The object behind a component: hub -> ol-hub, keycloak -> hub-enterprise-keycloak, ...
+component_deploy() {
+  case $1 in
+    hub|ol-hub) echo ol-hub ;;
+    keycloak)   echo hub-enterprise-keycloak ;;
+    postgres)   echo hub-enterprise-postgres ;;
+    *)          echo "$1" ;;
+  esac
+}
+
+# --- One look at the namespace ----------------------------------------------------------------------------------------
+# A command needs some thirty facts before it starts. Asked one by one that takes 20 seconds, so they are read at once,
+# side by side, and kept (in memory only) while nothing changes: snapshot_off before the first change.
+SNAP_NS=""; SNAP_SECRETS=""; SNAP_DEPLOY=""; SNAP_ROUTES=""; SNAP_REL=""; SNAP_HUB=""; SNAP_DOMAIN=""
+snapshot_on() {
+  local fs fd fr fh fi
+  SNAP_NS=""
+  exec {fs}< <(oc -n "$NAMESPACE" get secret --field-selector 'type!=helm.sh/release.v1' -o json 2>/dev/null | jq -c '[.items[] | {key:.metadata.name, value:{data:(.data // {}), notes:(.metadata.annotations // {})}}] | from_entries' 2>/dev/null)
+  exec {fd}< <(oc -n "$NAMESPACE" get deploy,route -o json 2>/dev/null | jq -c '{d:([.items[] | select(.kind=="Deployment") | {key:.metadata.name, value:{ready:(.status.availableReplicas // 0), replicas:.spec.replicas, image:.spec.template.spec.containers[0].image}}] | from_entries), r:[.items[] | select(.kind=="Route") | {name:.metadata.name, host:.spec.host, to:.spec.to.name}]}' 2>/dev/null)
+  exec {fr}< <(helm -n "$NAMESPACE" list -o json 2>/dev/null)
+  exec {fh}< <(helm -n "$NAMESPACE" get values hub -o json 2>/dev/null)
+  exec {fi}< <(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null)
+  SNAP_SECRETS=$(cat <&"$fs"); SNAP_DEPLOY=$(cat <&"$fd"); SNAP_REL=$(cat <&"$fr"); SNAP_HUB=$(cat <&"$fh"); SNAP_DOMAIN=$(cat <&"$fi")
+  exec {fs}<&- {fd}<&- {fr}<&- {fh}<&- {fi}<&-
+  [[ -n "$SNAP_SECRETS" && -n "$SNAP_DEPLOY" && -n "$SNAP_REL" ]] || return 0      # not readable: every question is asked by itself, with its error
+  SNAP_ROUTES=$(jq -c .r <<<"$SNAP_DEPLOY"); SNAP_DEPLOY=$(jq -c .d <<<"$SNAP_DEPLOY"); SNAP_NS=$NAMESPACE
+}
+snapshot_off() { SNAP_NS=""; SNAP_SECRETS=""; }
+snapped() { [[ -n "$SNAP_NS" && "$SNAP_NS" == "$NAMESPACE" ]]; }
+
+exists_deploy() {
+  if snapped; then jq -e --arg n "$1" 'has($n)' <<<"$SNAP_DEPLOY" >/dev/null; else oc -n "$NAMESPACE" get deploy "$1" >/dev/null 2>&1; fi
+}
+deploy_field() {   # deploy_field <deployment> ready|replicas|image
+  if snapped; then jq -r --arg n "$1" --arg f "$2" '.[$n][$f] // empty' <<<"$SNAP_DEPLOY"
+  else oc -n "$NAMESPACE" get deploy "$1" -o json 2>/dev/null | jq -r --arg f "$2" '{ready:(.status.availableReplicas // 0), replicas:.spec.replicas, image:.spec.template.spec.containers[0].image}[$f] // empty' || true; fi
+}
+deploy_ready() { local n; n=$(deploy_field "$1" ready); (( ${n:-0} >= 1 )); }
+exists_secret() {
+  if snapped; then jq -e --arg n "$1" 'has($n)' <<<"$SNAP_SECRETS" >/dev/null; else oc -n "$NAMESPACE" get secret "$1" >/dev/null 2>&1; fi
+}
+secret_note() {   # secret_note <secret> <annotation>
+  if snapped; then jq -r --arg n "$1" --arg a "$2" '.[$n].notes[$a] // empty' <<<"$SNAP_SECRETS"
+  else oc -n "$NAMESPACE" get secret "$1" -o json 2>/dev/null | jq -r --arg a "$2" '.metadata.annotations[$a] // empty' || true; fi
+}
+hub_values() {   # what the release hub was installed with, {} when there is none
+  local v; if snapped; then v=$SNAP_HUB; else v=$(helm -n "$NAMESPACE" get values hub -o json 2>/dev/null || true); fi
+  [[ -n "$v" && "$v" != null ]] || v='{}'; printf '%s' "$v"
+}
+
+# A running pod of a component, by its app label. Not "deploy/<name>": in a 3.x install the Hub and Keycloak
+# Deployments have the same selector, and oc then takes any of their pods.
+running_pod() {   # running_pod <app label>
+  oc -n "$NAMESPACE" get pods -l "app=$1" --field-selector=status.phase=Running -o json 2>/dev/null \
+    | jq -r '[.items[] | select(.metadata.deletionTimestamp == null)] | sort_by(.metadata.creationTimestamp) | last | .metadata.name // empty'
+}
+
+# Why the newest pod with this app label is not ready, in one line: the scheduler's or the kubelet's own words
+pod_problem() {   # pod_problem <app label>
+  local p name phase why
+  p=$(oc -n "$NAMESPACE" get pods -l "app=$1" -o json 2>/dev/null | jq -c '[.items[] | select(.metadata.deletionTimestamp == null)] | sort_by(.metadata.creationTimestamp) | last // empty')
+  [[ -n "$p" ]] || { oc -n "$NAMESPACE" get events --field-selector type=Warning -o json 2>/dev/null \
+      | jq -r --arg a "$1" '[.items[] | select(.involvedObject.name | startswith($a))] | sort_by(.lastTimestamp) | last | .message // "no pod yet"' | cut -c1-300; return 0; }
+  name=$(jq -r .metadata.name <<<"$p"); phase=$(jq -r .status.phase <<<"$p")
+  why=$(jq -r '[(.status.conditions[]? | select(.type == "PodScheduled" and .status != "True") | "not scheduled: " + (.message // "")),
+      (.status.containerStatuses[]? | (.state.waiting // empty) | select(.reason != "ContainerCreating") | .reason + ": " + (.message // "")),
+      (.status.containerStatuses[]? | select(.restartCount > 0) | "restarted \(.restartCount)x, last exit \(.lastState.terminated.exitCode // "?") \(.lastState.terminated.reason // "")")] | first // empty' <<<"$p")
+  if [[ -z "$why" && "$phase" == Pending ]]; then
+    why=$(oc -n "$NAMESPACE" get events --field-selector "involvedObject.name=$name,type=Warning" -o json 2>/dev/null | jq -r '.items | sort_by(.lastTimestamp) | last | .message // empty')
+    [[ -n "$why" ]] || why="downloading the image or attaching the volume"
+  fi
+  printf '%s' "${why:-starting}" | tr '\n' ' ' | cut -c1-300
+}
+
+# More about a pod that failed: its last log lines
+pod_last_words() {   # pod_last_words <app label>
+  local pod; pod=$(oc -n "$NAMESPACE" get pods -l "app=$1" --sort-by=.metadata.creationTimestamp -o name 2>/dev/null | tail -1)
+  [[ -n "$pod" ]] || return 0
+  printf '  %s, last lines of its log:\n' "$pod"
+  { oc -n "$NAMESPACE" logs "$pod" --previous --tail=12 2>/dev/null || oc -n "$NAMESPACE" logs "$pod" --tail=12 2>/dev/null || true; } | cut -c1-220 | sed 's/^/    /'
+}
+
+# Can a pod in this namespace open host:443 ? (in the PostgreSQL pod, or the helper pod of lib/db.sh)
+cluster_reaches() {   # cluster_reaches <host[:port]>
+  local host=${1%%:*} port=443 target
+  [[ "$1" != *:* ]] || port=${1##*:}
+  if [[ "$BUNDLED_DB" == true ]]; then target=deploy/hub-enterprise-postgres; else psql_pod_up || return 1; target=$PSQL_POD; fi
+  oc -n "$NAMESPACE" exec "$target" -- timeout 15 bash -c "</dev/tcp/$host/$port" >/dev/null 2>&1
+}
+
+# May this user do what the installer does? Prints what is missing; 0 = all allowed
+missing_permissions() {
+  local r out=()
+  for r in deployments.apps services secrets configmaps persistentvolumeclaims jobs.batch routes.route.openshift.io pods; do
+    [[ "$(oc auth can-i create "$r" -n "$NAMESPACE" 2>/dev/null)" == yes ]] || out+=("create $r")
+  done
+  [[ "$(oc auth can-i create routes.route.openshift.io --subresource=custom-host -n "$NAMESPACE" 2>/dev/null)" == yes ]] || out+=("choose the host name of a route")
+  [[ "$(oc auth can-i create pods/exec -n "$NAMESPACE" 2>/dev/null)" == yes ]] || out+=("exec into pods")
+  (( ${#out[@]} == 0 )) && return 0
+  local IFS=,; printf '%s' "${out[*]}"; return 1
+}
+
+# The memory the new pods ask for, and what a quota leaves. The scheduler counts requests, not use.
+# --- What the namespace allows ---------------------------------------------------------------------------------------
+# Quotas, limit ranges, security context constraints, admission policies (Gatekeeper, Kyverno, ...): everything is shown
+# to the cluster as a dry run before anything is installed, so a refusal comes with the plan and not half-way.
+RULES_JSON=""      # {quotas:[..], ranges:[..]} of the namespace
+namespace_rules() {
+  [[ -z "$RULES_JSON" ]] || return 0
+  RULES_JSON=$(oc -n "$NAMESPACE" get resourcequota,limitrange -o json 2>/dev/null | jq -c '{
+      quotas:[.items[] | select(.kind=="ResourceQuota" and ((.spec.scopes // []) + [.spec.scopeSelector // empty] | length) == 0) | {name:.metadata.name, hard:(.status.hard // .spec.hard), used:(.status.used // {})}],
+      ranges:[.items[] | select(.kind=="LimitRange") | .spec.limits[] | select(.type=="Container")]}' 2>/dev/null) || true
+  [[ -n "$RULES_JSON" ]] || RULES_JSON='{"quotas":[],"ranges":[]}'
+}
+# A quota on limits.cpu refuses containers without a CPU limit. Elsewhere none is set: it only slows the start down
+cpu_limit() {
+  if [[ -n "$CPU_LIMIT" ]]; then printf '%s' "$CPU_LIMIT"; return 0; fi
+  [[ "$DRY_RUN" != true ]] || return 0
+  namespace_rules
+  jq -r 'if any(.quotas[]; .hard["limits.cpu"] != null) and (any(.ranges[]; .default.cpu != null) | not) then "1" else empty end' <<<"$RULES_JSON"
+}
+quota_left_mb() {   # quota_left_mb requests.memory|limits.memory -> what the tightest quota leaves, or nothing
+  local h u left min=""; namespace_rules
+  while read -r h u; do
+    [[ -n "$h" ]] || continue
+    left=$(( $(quantity_mb "$h") - $(quantity_mb "$u") )); [[ -n "$min" ]] && (( min <= left )) || min=$left
+  done < <(jq -r --arg k "$1" '.quotas[] | select(.hard[$k] != null) | .hard[$k] + " " + (.used[$k] // "0")' <<<"$RULES_JSON")
+  printf '%s' "$min"
+}
+hub_needs_recreate() {   # no room in the quota for a second Hub while the new one starts: stop the old one first
+  RULES_JSON=""      # what is used changes during the install
+  local r l; r=$(quota_left_mb requests.memory); l=$(quota_left_mb limits.memory)
+  { [[ -n "$r" ]] && (( r < 1024 )); } || { [[ -n "$l" ]] && (( l < 3072 )); }
+}
+
+render_all() {   # what install would create -> rendered-*.yaml in folder $1
+  ( DRY_RUN=true; GEN=$1; local a
+    write_global_values_keep "$1/values.json"
+    [[ "$BUNDLED_DB" != true || "$LEGACY_POSTGRES" == true ]] || helm_up postgres "$ROOT/charts/ol-postgres" --set-string "image=$IMAGE_POSTGRES" --set-string "storage.storageClass=$STORAGE_CLASS"
+    [[ "$KC_MODE" != bundled ]] || helm_up keycloak "$ROOT/charts/ol-keycloak" --set-string "image=$IMAGE_KEYCLOAK"
+    helm_hub
+    for a in "${SELECTED_APPS[@]}"; do install_app "$a"; done ) >/dev/null
+}
+write_global_values_keep() {   # the values with the limits of this namespace, in another file
+  GLOBAL=$1; DRY_RUN=false; write_global_values; DRY_RUN=true
+}
+
+check_cluster_rules() {
+  local dir all errs new sum line
+  if [[ -n "$IMAGE_PULL_SECRET" ]] && ! oc -n "$NAMESPACE" get secret "$IMAGE_PULL_SECRET" >/dev/null 2>&1; then
+    die "the pull secret '$IMAGE_PULL_SECRET' (IMAGE_PULL_SECRET) is not in namespace $NAMESPACE. Create it: oc -n $NAMESPACE create secret docker-registry $IMAGE_PULL_SECRET --docker-server=<registry> --docker-username=<user> --docker-password=<password>"
+  fi
+  mkdir -p "$GEN"; dir=$(mktemp -d "$GEN/.check.XXXXXX")
+  render_all "$dir" || { rm -rf "$dir"; die "the manifests could not be prepared"; }
+  all="$dir/all.json"
+  cat "$dir"/rendered-*.yaml | oc -n "$NAMESPACE" create --dry-run=client --validate=false -o json -f - 2>"$dir/err" \
+    | jq -s '[.[] | if .kind=="List" then .items[] else . end]' > "$all" || true
+  if [[ "$(jq length "$all" 2>/dev/null || echo 0)" == 0 ]]; then
+    warn "could not check the rules of the namespace beforehand: $(tail -1 "$dir/err" | cut -c1-200)"; rm -rf "$dir"; return 0
+  fi
+  # the objects themselves, and the pods that the Deployments and the Job will make
+  new=$(oc -n "$NAMESPACE" get deploy,pvc -o json 2>/dev/null | jq -c '[.items[] | .kind+"/"+.metadata.name]' || true)
+  jq --argjson have "${new:-[]}" '{apiVersion:"v1",kind:"List",items:([.[] | select(.kind != "ConfigMap" and .kind != "Secret") | select((.kind=="PersistentVolumeClaim" and ("PersistentVolumeClaim/"+.metadata.name | IN($have[]))) | not)] + [.[] | select(.spec.template.spec.containers?) |
+        {apiVersion:"v1",kind:"Pod",metadata:{name:(.metadata.name+"-check"),labels:.spec.template.metadata.labels,annotations:.spec.template.metadata.annotations},
+         spec:(.spec.template.spec + {restartPolicy:"Never"})}])}' "$all" > "$dir/list.json"
+  oc -n "$NAMESPACE" apply --server-side --force-conflicts --field-manager=ol-hub-check --dry-run=server -f "$dir/list.json" >/dev/null 2>"$dir/err" || true
+  # what one request alone takes from the quota says nothing about the sum: that is counted below
+  errs=$(grep -v '^Warning' "$dir/err" | grep -iE 'forbidden|denied|violat|invalid|not allowed' | grep -viE 'exceeded quota|dry.?run' | sed 's/^Error from server[^:]*: //; s/error when [a-z]* "[^"]*": //; s/-check"/"/g' | sort -u | head -8 || true)
+  if [[ -n "$errs" ]]; then
+    echo; while IFS= read -r line; do echo "  - ${line:0:420}" >&2; done <<<"$errs"
+    rm -rf "$dir"
+    die "the rules of the cluster do not allow the objects above in namespace $NAMESPACE. Show this list to your cluster administrator (what the Hub needs: README.md > For the cluster administrator). Nothing was installed"
+  fi
+  # the sum of everything that is not there yet against the quotas
+  namespace_rules
+  sum=$(jq -c --argjson have "${new:-[]}" '
+    def cpu: tostring | if endswith("m") then (rtrimstr("m")|tonumber)/1000 else tonumber end;
+    def mem: tostring | capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n|tonumber) * ({"":1,"Ki":1024,"Mi":1048576,"Gi":1073741824,"Ti":1099511627776,"k":1e3,"M":1e6,"G":1e9,"T":1e12}[.u] // 1);
+    [.[] | select((.kind+"/"+.metadata.name) as $k | $have | index($k) | not)] as $new
+    | [$new[] | select(.kind=="Deployment") | .spec.template.spec.containers[]] as $c
+    | [$new[] | select(.kind=="PersistentVolumeClaim")] as $p
+    | {"requests.cpu":([$c[].resources.requests.cpu // 0 | cpu]|add // 0), "requests.memory":([$c[].resources.requests.memory // 0 | mem]|add // 0),
+       "limits.cpu":([$c[].resources.limits.cpu // 0 | cpu]|add // 0), "limits.memory":([$c[].resources.limits.memory // 0 | mem]|add // 0),
+       "pods":([$new[]|select(.kind=="Deployment")]|length), "persistentvolumeclaims":($p|length),
+       "requests.storage":([$p[].spec.resources.requests.storage | mem]|add // 0)}' "$all")
+  if (( $(jq '.pods' <<<"$sum") > 0 )); then
+    info "Resources:  the new pods reserve $(jq -r '"\(."requests.memory"/1073741824*10|round/10) GB memory and \(."requests.cpu"*10|round/10) CPU, with \(."requests.storage"/1073741824|round) GB of volumes"' <<<"$sum")"
+  fi
+  errs=$(jq -r --argjson r "$RULES_JSON" '
+    def num($k): tostring | if ($k|test("cpu$")) or ($k|test("memory$|storage$")|not) then (if endswith("m") then (rtrimstr("m")|tonumber)/1000 elif endswith("k") then (rtrimstr("k")|tonumber)*1000 else tonumber end)
+      else capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n|tonumber) * ({"":1,"m":0.001,"Ki":1024,"Mi":1048576,"Gi":1073741824,"Ti":1099511627776,"k":1e3,"M":1e6,"G":1e9,"T":1e12}[.u] // 1) end;
+    def show($k): if $k|test("memory$|storage$") then "\(./1073741824*10|round/10) GB" else "\(.*10|round/10)" end;
+    . as $need | $r.quotas[] | .name as $q | .used as $u | .hard | to_entries[]
+    | (if .key=="cpu" then "requests.cpu" elif .key=="memory" then "requests.memory" elif .key=="count/pods" then "pods" else .key end) as $k
+    | select($need[$k] != null and $need[$k] > 0) | ((.value|num($k)) - (($u[.key] // "0")|num($k))) as $free
+    | select($need[$k] > $free) | "\($k): \($need[$k]|show($k)) needed, \($free|show($k)) free (quota \($q))"' <<<"$sum")
+  if [[ -n "$errs" ]]; then
+    while IFS= read -r line; do echo "  - $line" >&2; done <<<"$errs"
+    rm -rf "$dir"
+    die "the quota of namespace $NAMESPACE is too small. Ask your cluster administrator to raise it, or select fewer apps. Nothing was installed"
+  fi
+  rm -rf "$dir"
+  ok "the cluster accepts everything that will be installed (checked with a dry run)"
+}
+
+# --- Network policies ------------------------------------------------------------------------------------------------
+# auto: only where the namespace already blocks incoming traffic by default. Outgoing traffic (your own database,
+# Keycloak, the systems behind your APIs) is yours to open: the installer cannot know the addresses.
+network_policies() {
+  local want=$NETWORK_POLICIES items out egress=false
+  items=$(oc -n "$NAMESPACE" get networkpolicy -o json 2>/dev/null) || items='{"items":[]}'
+  if [[ "$want" == auto ]]; then
+    # a policy that selects every pod of the namespace, and is not ours
+    jq -e 'any(.items[]; (.spec.podSelector // {}) == {})' <<<"$items" >/dev/null || return 0
+    want=true
+  fi
+  [[ "$want" == true ]] || return 0
+  # a rule about outgoing traffic blocks everything it does not name: only where that is blocked already
+  ! jq -e 'any(.items[]; (.spec.podSelector // {}) == {} and ((.spec.policyTypes // []) | index("Egress")))' <<<"$items" >/dev/null || egress=true
+  jq -n --argjson eg "$egress" --argjson apps "$(printf '%s\n' ol-hub ol-hub-migrate hub-enterprise hub-enterprise-postgres hub-enterprise-keycloak ol-psql ol-copy-files "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | jq -R . | jq -cs 'unique')" '
+    {matchExpressions:[{key:"app",operator:"In",values:$apps}]} as $ours
+    | {apiVersion:"v1",kind:"List",items:[
+      {apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"ol-hub-internal",labels:{"app.kubernetes.io/part-of":"ol-hub"}},
+       spec:({podSelector:$ours,policyTypes:["Ingress"],ingress:[{from:[{podSelector:$ours}]}]} + if $eg then {policyTypes:["Ingress","Egress"],
+        egress:[{to:[{podSelector:$ours}]},
+          {to:[{namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":"openshift-dns"}}}],ports:[{protocol:"UDP",port:5353},{protocol:"TCP",port:5353}]}]} else {} end)},
+      {apiVersion:"networking.k8s.io/v1",kind:"NetworkPolicy",metadata:{name:"ol-hub-from-router",labels:{"app.kubernetes.io/part-of":"ol-hub"}},
+       spec:{podSelector:$ours,policyTypes:["Ingress"],ingress:[{from:[
+          {namespaceSelector:{matchLabels:{"network.openshift.io/policy-group":"ingress"}}},
+          {namespaceSelector:{matchLabels:{"policy-group.network.openshift.io/ingress":""}}},
+          {namespaceSelector:{matchLabels:{"policy-group.network.openshift.io/host-network":""}}}]}]}}]}' > "$GEN/network-policies.json"
+  out=$(oc -n "$NAMESPACE" apply -f "$GEN/network-policies.json" 2>&1) ||
+    die "the namespace blocks network traffic, and your user may not add the rules the Hub needs. Ask your cluster administrator to apply generated/network-policies.json, then set NETWORK_POLICIES=false and run again. (${out:0:200})"
+  [[ "$egress" != true || ( "$BUNDLED_DB" == true && "$KC_MODE" != external ) ]] ||
+    warn "outgoing traffic is blocked in $NAMESPACE: your administrator must open it to your own database / Keycloak"
+  ok "network policies: the parts of the Hub reach each other, and the router reaches them"
+}
+
+check_storage_class() {
+  [[ "$LEGACY" == no ]] || return 0
+  local sc; sc=$(oc get storageclass -o json 2>/dev/null) || return 0     # not allowed to look
+  if [[ -n "$STORAGE_CLASS" ]]; then
+    jq -e --arg s "$STORAGE_CLASS" 'any(.items[]; .metadata.name == $s)' <<<"$sc" >/dev/null ||
+      die "STORAGE_CLASS '$STORAGE_CLASS' does not exist. Available: $(jq -r '[.items[].metadata.name] | join(" ")' <<<"$sc")"
+  else
+    jq -e 'any(.items[]; .metadata.annotations["storageclass.kubernetes.io/is-default-class"] == "true")' <<<"$sc" >/dev/null ||
+      die "the cluster has no default storage class: set STORAGE_CLASS in $(basename "$CONF_FILE"). Available: $(jq -r '[.items[].metadata.name] | join(" ")' <<<"$sc")"
+  fi
+}

@@ -1,19 +1,25 @@
 # OpenLegacy Hub on OpenShift — installer
 
-One command installs the OpenLegacy Hub and any of its apps into an OpenShift namespace with Helm.
-Everything that can be derived from the cluster or generated is. The only inputs you have to give are a
-namespace, the apps you want and the master-licence key.
+Installs the OpenLegacy Hub and any of its apps into one OpenShift namespace, upgrades an OpenLegacy Hub 3.x that
+runs there, and is the day-to-day tool afterwards. You answer a few questions; everything else is derived from the
+cluster or generated. It looks and works like the docker-compose installer.
 
-| Always installed | |
+```sh
+oc login https://api.<cluster>:6443      # copy the command from the web console: your name > Copy login command
+./install.sh                             # a menu: Install, Status, Passwords, Add apps, ...
+```
+
+| Always there | |
 |---|---|
-| PostgreSQL 17 | `hub-enterprise-postgres:5432`, one database shared by everything (one schema per app) |
-| Keycloak 26.8 | `hub-enterprise-keycloak`, realm `ol-hub` (clients `hub-spa`, `hub-client`) |
-| OpenLegacy Hub 4.0.0 | `ol-hub`, with the embedded multi-app gateway (one pod: nginx 8080 → Hub JVM) |
+| PostgreSQL 17 | `hub-enterprise-postgres:5432`, one database shared by everything (one schema per app). Or [your own](#your-own-postgresql) |
+| Keycloak 26.8 | `hub-enterprise-keycloak`, realm `ol-hub` (clients `hub-spa`, `hub-client`). Or [your own](#your-own-keycloak) |
+| OpenLegacy Hub 4 | `ol-hub`, with the embedded multi-app gateway (one pod: nginx 8080 → Hub JVM) |
 
 Optional apps: `ol-integration`, `ol-termiq`, `ol-dataiq` (+ `ol-dataiq-batch`), `ol-appiq`, `ol-next`,
 `ol-spec` (+ `ol-agent-runtime` for its AI), `ol-code`, `ol-terminal`, `ol-coreiq`, `ol-atomiq`.
 
-Contents: [Requirements](#requirements) · [How to install](#how-to-install) · [Day-2 operations](#day-2-operations) ·
+Contents: [Requirements](#requirements) · [How to install](#how-to-install) · [Upgrade from 3.x](#upgrade-from-3x) ·
+[Your own PostgreSQL](#your-own-postgresql) · [Your own Keycloak](#your-own-keycloak) · [For the cluster administrator](#for-the-cluster-administrator) · [Every day](#every-day) ·
 [Configuration](#configuration) · [Apps](#apps) · [What the installer does](#what-the-installer-does) ·
 [Keycloak](#keycloak-realm-ol-hub-and-the-hub-spa-redirect-uris) · [Tenant and licence](#tenant-and-master-licence) ·
 [Secrets](#secrets) · [Troubleshooting](#troubleshooting)
@@ -28,29 +34,29 @@ Contents: [Requirements](#requirements) · [How to install](#how-to-install) · 
 |---|---|
 | OS | Linux or macOS (on Windows: WSL 2) |
 | Shell | **bash 4+**. On macOS the system bash is 3.2: run `brew install bash` |
-| Tools | `oc` (OpenShift CLI, matching the cluster's minor version ±1), **`helm` 3.8+** (tested with 4.3), `jq` 1.6+, `openssl`, `curl`, `base64` |
+| Tools | `oc` (OpenShift CLI, matching the cluster's minor version ±1), **`helm` 4+** (tested with 4.3), `jq` 1.6+, `openssl`, `curl`, `base64` |
 | Network | the cluster API (`oc login`), and **HTTPS to the Hub and Keycloak Routes**: the installer signs in as the admin user and activates the licence through the Hub's public URL |
 | Disk | a few MB (`generated/` holds the rendered values and manifests) |
-| Files | the master-licence key from OpenLegacy, saved as a file (for example `master-license.jwt`) |
+| Files | the master-licence key from OpenLegacy, saved as a file (`*.jwt`). It can also be given later, in the Hub |
 
-The installer checks the tools, the Helm version, the cluster login and that the cluster is OpenShift
-before it changes anything.
+Before it changes anything, the installer checks the tools, the login, your permissions in the namespace, the storage
+class, the quotas and security rules of the cluster, and your own database or Keycloak when you use one.
 
 ### Cluster
 
 | | Requirement |
 |---|---|
 | Platform | OpenShift 4.x (tested on 4.22), with the default ingress controller. Routes use edge TLS on the cluster's wildcard certificate |
-| Permissions | a user who can create a project (or is admin of an existing one) and create Deployments, Services, Routes, Secrets, ConfigMaps, PVCs and Jobs in it. No cluster-admin rights and no special SCC: every pod runs under the default `restricted-v2` SCC with an arbitrary UID |
+| Permissions | role `edit` or `admin` in one namespace. When it does not exist yet: also the right to create a project. No cluster-admin rights and no special SCC (details: [For the cluster administrator](#for-the-cluster-administrator)): every pod runs under the default `restricted-v2` SCC with an arbitrary UID |
 | Storage | a default StorageClass (or `STORAGE_CLASS`) with **ReadWriteOnce** volumes and dynamic provisioning |
-| Images | pull access to `public.ecr.aws/openlegacy/hub/*` (Keycloak included) and `public.ecr.aws/docker/library/postgres`. In a disconnected cluster, mirror them and set the `IMAGE_*` lines (and `IMAGE_PULL_SECRET` for a private registry) |
+| Images | pull access to `public.ecr.aws/openlegacy/hub/*` (Keycloak included) and `public.ecr.aws/docker/library/postgres`. In a disconnected cluster, [copy them to your registry](#cluster-without-internet) |
 | DNS | the apps domain (`*.apps.<cluster>`) must resolve for the users' browsers and for the workstation |
-| Database | the bundled PostgreSQL 17, or an external PostgreSQL 17 (`DB_HOST`, `DB_PASSWORD`) with a database the user owns (the installer creates its schemas) |
+| Database | the bundled PostgreSQL 17, or [your own](#your-own-postgresql) |
 
 ### Hardware sizing
 
 These figures are what the charts **request** from the scheduler (guaranteed) and the memory **limit** each pod
-may grow to. No CPU limits are set, because the JVMs need short CPU bursts at start-up. The "idle" column was
+may grow to. No CPU limits are set (unless a quota of the namespace demands them), because the JVMs need short CPU bursts at start-up. The "idle" column was
 measured on a working install with all apps (cluster07, namespace `ol-hub`, 2026-10-21).
 
 | Footprint | CPU request | Memory request | Memory limit | Persistent storage | Idle memory (measured) |
@@ -76,8 +82,8 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 |---|---|---|---|---|---|---|---|
 | PostgreSQL | `postgres:17` | – | 100m | 512 Mi / 2 Gi | 20 Gi PVC | 150 Mi | – |
 | Keycloak | `openlegacy-keycloak:26.8.2` | PostgreSQL | 200m | 768 Mi / 1.5 Gi | – (in PostgreSQL) | 800 Mi | yes |
-| Hub + gateway | `ol-hub:4.0.2-onprem` | PostgreSQL, Keycloak | 250m | 1 Gi / 3 Gi | – | 320 Mi | yes |
-| ol-integration | `ol-integration:4.0.1-onprem` | – | 250m | 1 Gi / 3 Gi | 10 Gi PVC (tenant artifacts) | 440 Mi | – |
+| Hub + gateway | `ol-hub:4.0.5-onprem` | PostgreSQL, Keycloak | 250m | 1 Gi / 3 Gi | – | 320 Mi | yes |
+| ol-integration | `ol-integration:4.0.5.1-onprem` | – | 250m | 1 Gi / 3 Gi | 10 Gi PVC (tenant artifacts) | 440 Mi | – |
 | ol-termiq | `ol-termiq:1.0.6-onprem` | ol-integration | 100m | 768 Mi / 2 Gi | – | 310 Mi | – |
 | ol-dataiq | `ol-dataiq:1.7.0-onprem` | ol-integration, ol-dataiq-batch | 100m | 1 Gi / 2 Gi | 5 Gi PVC | 460 Mi | – |
 | ol-dataiq-batch | `dataiq-batch:1.6.8-onprem.727b16b` | – | 100m | 512 Mi / 1.5 Gi | – | 260 Mi | yes |
@@ -99,128 +105,227 @@ To change an app's sizing, edit `resources:` in `apps/<app>.yaml` and re-run.
 
 ## How to install
 
-### 1. Get the files ready
-
-```sh
-cd ol-openshift-installer
-cp install.conf.example install.conf
-cp /path/to/your-licence.jwt master-license.jwt && chmod 600 master-license.jwt   # git-ignored
-```
-
-### 2. Edit `install.conf`
-
-The minimum is:
-
-```sh
-NAMESPACE=ol-hub                                   # created if missing
-APPS="ol-integration ol-termiq ol-next"            # or "" to be asked per app
-MASTER_LICENSE_FILE=./master-license.jwt
-TENANT_ORGANIZATION="My Company"
-```
-
-Everything else has a default, listed under [Configuration](#configuration). The image tags come from `images.conf`.
-
-### 3. Log in and preview
+### 1. Start
 
 ```sh
 oc login https://api.<cluster>:6443
-./install.sh --dry-run          # renders every manifest into generated/, changes nothing
+./install.sh                    # choose "Install OpenLegacy Hub"
 ```
 
-### 4. Install
+The first time it asks:
+
+1. **Namespace** (created if missing).
+2. **Master licence**: the `.jwt` file. Copy it into this folder first and the installer finds it. No file yet? Press Enter
+   and give it later, in the Hub or with `./install.sh activate-license <file>`.
+3. **Apps**: a list to mark, with ↑ ↓ and Space. Apps that another app needs are marked with it.
+4. **Organization**: your company name.
+5. **Your own PostgreSQL or Keycloak?** Enter = no.
+
+The answers go to `install.conf` when all are given. Passwords do not: they go to secrets in the namespace.
+Then it shows the plan and asks once before it starts. A first run takes about 10–20 minutes, mostly pulling the images.
+While a part starts, the line at the bottom says what it is waiting for (no free memory, an image that cannot be
+pulled, …).
+
+### 2. Sign in
+
+At the end it shows the Hub's address, the user `ol-hub` and its password, offers to save every password in one encrypted
+file (`ol-hub-credentials.enc`), and opens the Hub.
+
+### Without questions (scripts, CI)
 
 ```sh
-./install.sh                    # interactive: shows the cluster and the plan, asks before it starts
-./install.sh -c install.conf -y # non-interactive (CI)
+cp install.conf.example install.conf    # NAMESPACE, APPS, MASTER_LICENSE_FILE, TENANT_ORGANIZATION; the rest has defaults
+./install.sh install --dry-run -y       # writes every manifest to generated/, changes nothing
+./install.sh install -y
 ```
 
-The installer runs these steps in order. A first run takes about 10–20 minutes, mostly pulling the images.
-
-| Step | What happens |
-|---|---|
-| Secrets | generated once (database, Keycloak admin, Hub keys, admin user, per-app keys) |
-| PostgreSQL | started, schema `keycloak` created |
-| Keycloak | realm `ol-hub` imported |
-| Hub | schema migration Job, then the Hub |
-| Tenant | the ACTIVE tenant row, the admin user `ol-hub` and its role |
-| Apps | one Helm release per app, each waited for until Ready |
-| Hub switch | each Ready app is switched on in the Hub shell |
-| Licence | `MASTER_LICENSE_FILE` activated through the Hub |
-
-### 5. Sign in
-
-The installer prints the URLs at the end:
-
-| What | URL | Credentials |
-|---|---|---|
-| Hub (sign in here) | `https://ol-hub-<ns>.<apps-domain>` | user `ol-hub`, password in secret `ol-hub-admin-user` |
-| Keycloak admin console | `https://keycloak-<ns>.<apps-domain>/auth/admin` | secret `ol-keycloak-admin` |
-| OL Code / OL Terminal / DataIQ batch | `https://<app>-<ns>.<apps-domain>` | their own Routes |
+### Cluster without internet
 
 ```sh
-oc -n <ns> get secret ol-hub-admin-user -o jsonpath='{.data.password}' | base64 -d; echo
-```
-
-The admin user `ol-hub` has the email `HUB_ADMIN_EMAIL` (default `admin@openlegacy.com`).
-
-### 6. Check
-
-```sh
-./install.sh status             # releases, pods, Hub /config, every app remote through the gateway (expect 200)
+# in install.conf:  IMAGE_REGISTRY=registry.example.com/openlegacy    (+ IMAGE_PULL_SECRET for a private registry)
+./install.sh list-images > images.txt   # lines "source target"
+oc image mirror -f images.txt           # on a computer that reaches both registries
+./install.sh
 ```
 
 ---
 
-## Day-2 operations
+## Upgrade from 3.x
+
+Run the installer for the namespace OpenLegacy Hub 3.x (Helm release `hub-enterprise`) runs in. That one command does
+everything:
 
 ```sh
-./install.sh status                         # health of everything
-./install.sh add ol-spec ol-coreiq          # add apps (+ dependencies); Postgres/Keycloak/Hub are not reinstalled
-./install.sh remove ol-coreiq               # Hub switch off first, then uninstall; PVC + secrets are kept
-./install.sh remove ol-coreiq --purge       # ...and delete its PVC + secrets
-./install.sh                                # re-run: upgrade images, repair drift (idempotent)
-./install.sh create-tenant                  # tenant row + admin user, then activate MASTER_LICENSE_FILE
-./install.sh sync-keycloak                  # redirect URIs, user profile, admin user (tenant link, email)
-./install.sh set-secret <app> KEY=VALUE     # set one key of the app's secret, then restart the app
-./install.sh uninstall                      # releases only; PVCs and secrets kept (re-install reuses them)
-./install.sh uninstall --purge              # also deletes PVCs (the database!) and secrets
+./install.sh install -n <namespace of 3.x>
 ```
 
-Common options: `-c <file>` config file (default `install.conf`), `-y` no questions, `--dry-run` render only,
-`--purge` with `remove` / `uninstall`. `HELM_TIMEOUT=30m ./install.sh` for slow nodes (default 15m per release).
+It reads the addresses, the database and Keycloak from the 3.x install, shows the plan, and asks before it starts.
+The Hub does not answer from step 1 until step 4 is done; plan 10–15 minutes, plus the time for the backup.
 
-- **Upgrade an app:** change its line in `images.conf` (or override it in `install.conf`), then re-run `./install.sh`.
-- **Re-runs are safe.** Apps already installed always stay installed and switched on, whatever `APPS` says
-  (use `remove` to take one out). `remove` refuses to remove an app another installed app needs.
-- **`add` and `remove` keep the running images.** Their Hub switch keeps the Hub, Keycloak and the installed
-  apps on the images they run; only a newly added app comes from `images.conf`. To change an image, re-run
-  `./install.sh`.
-- **ol-integration's volume** (`ol-integration-data`, tenant artifacts) is new in this version. On an install made
-  before it, the next `./install.sh` copies the files from the running pod onto the volume (kept in
-  `generated/carry/` until they are there; an interrupted run is finished by the next one).
-- **Back up** the PostgreSQL volume (or `pg_dump`) **together with the secrets** and the `ol-integration-data`
-  volume (tenant artifacts the database points to: generated services, projects, exports). The encryption keys in
-  the secrets are needed to read the data.
+| Step | What happens |
+|---|---|
+| 1 | The old Hub is stopped (scaled to 0, not deleted) |
+| 2 | The database is backed up to `generated/backup-3x-<namespace>-<date>.sql.gz` and the backup is checked (`UPGRADE_BACKUP=false`: you have your own) |
+| 3 | The files of the old Hub (projects, generated services, uploads) are copied to the volume of OL-Integration, and the database is updated |
+| 4 | The 4.x Hub starts at the same address, then OL-Integration and the apps you marked |
+
+**What stays:** the Hub's address and its Route with your certificate, the users and their passwords, projects, API keys, the
+licence, the encryption keys, PostgreSQL, and **Keycloak: the realm is not changed at all**.
+
+- **New sign-in addresses.** Apps with their own address (OL Code, OL Terminal, DataIQ batch) must be allowed in Keycloak. The
+  installer lists what is missing with the exact setting. Add it by hand, or let the installer do it after a clear
+  yes: `./install.sh sync-keycloak`. It only adds; existing settings stay.
+- **Calls to `http://hub-enterprise`** inside the cluster (API clients, services generated with 3.x) keep working on port 80: the
+  Service now leads to the new Hub. Port 1512, the screen port of 3.x, is no longer served: 4.x has nothing listening there.
+- **Keep the Helm release `hub-enterprise`.** It still holds PostgreSQL, Keycloak and the Route. Do not uninstall it.
+- **Your own files in the library folder** (`/usr/app/lib`, volume `hub-enterprise-lib`: JDBC drivers) are not copied; the
+  installer says so when there are any.
+- **Interrupted?** Before the database is updated, the installer starts the 3.x Hub again. After that point, run the same
+  command again: it continues.
+
+**Going back to 3.x:**
+
+```sh
+./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz
+```
+
+It removes the 4.x Hub and the apps, restores the backup and starts 3.x again. Everything done since the upgrade is lost.
+Keep `generated/` until you no longer need the way back.
+
+---
+
+## Your own PostgreSQL
+
+An empty database, owned by the user the Hub gets (PostgreSQL 17, with the standard extension `pg_trgm`):
+
+```sql
+CREATE USER olhub WITH PASSWORD '...';
+CREATE DATABASE olhubdb OWNER olhub;
+```
+
+Answer "yes" to "Use your own PostgreSQL?", or set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_SSL` in `install.conf`
+and give the password once: `DB_PASSWORD='...' ./install.sh`. It is kept in the secret `ol-db`.
+
+- The pods connect to it, not your computer: the cluster must reach the host and port. The installer checks the
+  connection, the version and the rights from inside the cluster before it installs anything.
+- `DB_SSL=true` encrypts every connection. The Hub also checks the server's certificate, against Java's list of public
+  authorities. When yours is from a private or cloud provider's CA (Amazon RDS, your company), give its CA certificate:
+  `DB_SSL_CA_FILE=./db-ca.pem`. The installer checks the certificate before it installs anything, and keeps the CA in the
+  ConfigMap `ol-db-ca`. The apps get the same CA; Keycloak encrypts, but does not check the certificate.
+- **New password, or a new CA?** Give it once: `DB_PASSWORD='...' ./install.sh install`. It is checked first, then everything that
+  uses it restarts.
+- The bundled Keycloak uses the same database (schema `keycloak`).
+- An existing install cannot be moved to another database by a re-run.
+
+## Your own Keycloak
+
+The installer never gets administrator access to your Keycloak and never changes it. It checks it, and tells you what to set.
+
+1. Your Keycloak must answer under `/auth`: `https://sso.example.com/auth`. The Hub always calls it there. A Keycloak at `/`
+   needs `KC_HTTP_RELATIVE_PATH=/auth`, or a proxy that publishes it under `/auth`. Tested with Keycloak 26.8.
+2. Answer "yes" to "Use your own Keycloak?", or set `KEYCLOAK_URL` in `install.conf`.
+3. **No realm `ol-hub` yet:** the installer writes `generated/realm-ol-hub.json`, waits, and checks again. In your Keycloak: *Realm
+   drop-down > Create realm*, select the file, *Create*. It holds the clients, the roles and the administrator `ol-hub`, with this
+   install's addresses and secrets. Delete the file afterwards.
+   **The realm is there:** give the secret of its client `hub-client` (Clients > hub-client > Credentials) when asked, or once as
+   `KEYCLOAK_CLIENT_SECRET='...' ./install.sh`.
+4. The installer continues when the realm answers and the secret is right. Everything else it lists with the fix.
+
+Check at any time, for example after adding an app: `./install.sh check-keycloak`. It signs in only as the Hub's own client and
+changes nothing. It looks at:
+
+| Setting | Why |
+|---|---|
+| `hub-client`: secret, service account | the Hub reads and manages users with it |
+| `hub-client`: scope `kc-admin-api` | Keycloak 26.8 refuses administration calls without it (Team page, change password) |
+| `hub-spa`: Valid redirect URIs for the Hub and each app with its own address | without it, sign-in ends with "Invalid parameter: redirect_uri" |
+| `hub-spa`: mapper for `ol-tenantId` | puts the tenant into the token |
+| Unmanaged attributes: Enabled | or Keycloak drops the users' `ol-tenantId` |
+| User id `9a780e8b-ba98-4f0c-8424-4e4cc27b1f67` with `ol-tenantId` | the built-in administrator of the Hub |
+
+The sign-in page is your Keycloak's own: the OpenLegacy theme is only in the OpenLegacy Keycloak image.
+
+---
+
+## For the cluster administrator
+
+The installer is made for clusters that are locked down. Nobody needs to be cluster administrator to run it.
+
+| What | What the Hub needs |
+|---|---|
+| Rights | Role `edit` (or `admin`) in **one** namespace. The namespace may be created for the user beforehand. Nothing outside it is created or changed: no cluster roles, operators, custom resources or security context constraints |
+| Pod security | The default `restricted-v2` constraint. Every pod says so itself: not root, no privilege escalation, all capabilities dropped, seccomp `RuntimeDefault`, no service account token. It fits Pod Security level `restricted` |
+| Quotas, limit ranges, admission policies | Before anything is installed, everything is sent to the cluster as a dry run, and the total is compared with the quota. A refusal is shown with the plan. When a quota demands CPU limits, each container gets 1 CPU (`CPU_LIMIT`) |
+| Network inside the cluster | The parts of the Hub talk to each other, and the router reaches them. When the namespace blocks this by default, the installer adds two network policies: `ol-hub-internal` and `ol-hub-from-router`. If the user may not, it writes them to `generated/network-policies.json` for you. `NETWORK_POLICIES=true` always adds them, `false` never |
+| Outgoing network | Only what you use: your own PostgreSQL and Keycloak, and the systems behind your APIs. The installer does not open these. Images come from `public.ecr.aws`, or from your registry (`IMAGE_REGISTRY`, `IMAGE_PULL_SECRET`) |
+| Computer that runs the installer | Reaches the API of the cluster and the addresses of the Hub (HTTPS). `HTTPS_PROXY` and `NO_PROXY` are respected |
+| Volumes | `ReadWriteOnce`, from the default storage class or `STORAGE_CLASS` |
+
+Good to know for a security review: the Routes end TLS at the router (`edge`) and use the certificate of the router. The root file
+system of the containers is writable. The secrets are normal OpenShift secrets of the namespace.
+
+## Every day
+
+`./install.sh` without a command shows a menu of all of this.
+
+```sh
+./install.sh status                         # is everything running and answering? licence, addresses (exit code 1 = something is wrong)
+./install.sh credentials                    # passwords and addresses; save them in an encrypted file
+./install.sh add ol-spec ol-coreiq          # add apps (and the apps they need); the Hub, Keycloak and PostgreSQL are not reinstalled
+./install.sh remove ol-coreiq               # take an app out; its data is kept
+./install.sh remove ol-coreiq --purge       # ...and delete its data
+./install.sh stop | start                   # stop everything (data kept) / start it again
+./install.sh restart [ol-hub]               # everything, or one part
+./install.sh logs [ol-hub]                  # watch the logs
+./install.sh activate-license new.jwt       # add or replace the master licence
+./install.sh install                        # apply changed settings, upgrade the images, repair
+./install.sh check-keycloak                 # does Keycloak have every setting the Hub needs? changes nothing
+./install.sh sync-keycloak                  # re-apply the sign-in settings (Keycloak in the namespace)
+./install.sh set-secret <app> KEY=VALUE     # set one key of the app's secret, then restart the app
+./install.sh uninstall                      # remove the Hub and the apps; volumes and secrets are kept (install brings them back)
+./install.sh uninstall --purge              # delete ALL data and passwords in the namespace too
+./install.sh help                           # every command
+```
+
+Options: `-c <file>` other settings file, `-n <namespace>` other namespace, `-y` no questions, `--dry-run` only write the
+manifests. `HELM_TIMEOUT=30m ./install.sh install` for slow nodes (default 15m per part).
+
+- **Upgrade:** use a newer version of this installer (or change the lines in `images.conf`), then `./install.sh install`. It
+  refuses to put an older Hub or Keycloak on a database that a newer one has used.
+- **Re-runs are safe.** Installed apps always stay installed and switched on, whatever `APPS` says (use `remove`).
+  `remove` refuses to remove an app another installed app needs. Volumes keep their size and storage class.
+- **`add` and `remove` keep the running images.** Only a newly added app comes from `images.conf`.
+- **Uninstall touches only what this installer made.** Other Helm releases and volumes in the namespace stay.
+- **ol-integration's volume** (`ol-integration-data`, tenant artifacts): on a 4.x install made before it existed, the next
+  `./install.sh install` copies the files from the running pod onto the volume (kept in `generated/carry/` until they are there).
+- **Back up** the database **together with the secrets** and the `ol-integration-data` volume (tenant artifacts the
+  database points to: generated services, projects, exports). The encryption keys in the secrets are needed to read the data.
 
 ---
 
 ## Configuration
 
-`install.conf` (template: `install.conf.example`). Everything except `NAMESPACE` and `APPS` is optional:
+`install.conf` (written by the first run; template: `install.conf.example`). Everything except `NAMESPACE` is optional:
 
 | Variable | Default |
 |---|---|
 | `NAMESPACE` | asked (`ol-hub`); created if missing |
-| `APPS` | asked per app |
-| `APPS_DOMAIN` | the cluster's `ingresses.config.openshift.io/cluster` domain |
+| `APPS` | asked (a list to mark) |
+| `APPS_DOMAIN` | asked from the cluster (a normal user may do that, once the namespace exists) |
 | `HUB_HOST`, `KEYCLOAK_HOST` | `ol-hub-<ns>.<domain>`, `keycloak-<ns>.<domain>` |
 | `STORAGE_CLASS` | cluster default |
 | `MASTER_LICENSE_FILE` | none: the master-licence key (JWT) from OpenLegacy |
 | `TENANT_ORGANIZATION`, `TENANT_CONTACT`, `TENANT_ID` | `OpenLegacy`, `ol-hub`, `4a6bfc5d-3bae-45a3-99b9-d1e255875adb` |
 | `HUB_ADMIN_EMAIL` | `admin@openlegacy.com`: email of the Keycloak admin user `ol-hub` (set again on every `sync-keycloak`; empty = none) |
 | `EXTRA_REDIRECT_URIS` | none |
-| `DB_HOST` … `DB_PASSWORD` | bundled PostgreSQL; set `DB_HOST` + `DB_PASSWORD` for an external one |
-| `IMAGE_PULL_SECRET` | none |
+| `DB_HOST` … `DB_PASSWORD`, `DB_SSL`, `DB_SSL_CA_FILE` | the PostgreSQL in the namespace; see [Your own PostgreSQL](#your-own-postgresql) |
+| `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_INTERNAL_URL` | the Keycloak in the namespace; see [Your own Keycloak](#your-own-keycloak) |
+| `KEYCLOAK_MANAGE` | `auto`: the installer changes the realm only in a Keycloak it installed itself. After an upgrade from 3.x it only checks. `true`: add missing settings on every run. `false`: never |
+| `UPGRADE_BACKUP` | `true`: back up the database before an upgrade from 3.x |
+| `IMAGE_REGISTRY` | none: your registry with a copy of the images |
+| `IMAGE_PULL_SECRET` | none: the name of a registry secret in the namespace |
+| `CPU_LIMIT` | none; `1` per container when a quota of the namespace demands CPU limits |
+| `NETWORK_POLICIES` | `auto`: added where the namespace blocks incoming traffic by default |
 | `OL_INTEGRATION_RBAC` | `auto`: who answers RBAC with OL-Integration attached, by Hub version. **Hub 4.0.3 and earlier: `legacy`** (OL-Integration's `data_<tenant>` is the authority). **Hub 4.0.4 and later: `hub`** (the Hub is the authority; OL-Integration hands its rows over once, the Hub gets `OL_GROUP_EVENTS_ENABLED=true`, and `install.sh` generates `OL_INTEGRATION_RBAC_APP_KEY` and the matching `OL_RBAC_APP_KEYS=ol-integration=<key>` in `ol-hub-secrets`; OL-Integration 4.0.5 and later do not start without the key). `auto` reads the version from the `IMAGE_HUB` tag (a tag without a version counts as `hub`). Use a Hub and an OL-Integration of the same release; the installer warns when they differ. Moving an attached install from 4.0.3 to 4.0.4+ hands RBAC over to the Hub for good: back up the database first. It also picks where CoreIQ reads a user's tenant roles: `hub` = the Hub's auth-service, `legacy` = `/backend`. At `hub` CoreIQ runs with the Hub's platform features, so `install.sh` generates `OL_COREIQ_RBAC_APP_KEY` and binds `coreiq=<key>` in `OL_RBAC_APP_KEYS` too, and CoreIQ registers its own RBAC resource types; its `/api/admin/*` then needs the `coreiq:admin` grant as well as the admin passkey. That needs a CoreIQ build of 2026-12-10 or later - an earlier `1.7.11` registers nothing. On `auto`, CoreIQ is held back whenever the `IMAGE_HUB` tag carries no `x.y.z` (`latest`, a digest, a build hash): OL-Integration still follows the "counts as current" rule, because a Hub in the wrong posture refuses to start, but a wrong guess for CoreIQ would quietly lock its admin, so it stays standalone until you set `OL_INTEGRATION_RBAC=hub`. CoreIQ's per-tenant AI-settings read from the Hub is not wired on this installer (the Hub's internal port 9098 is not published); CoreIQ falls back to its own settings. A posture change reaches CoreIQ only when its release is re-rendered: `add` and `deploy <other app>` leave it as it is until the next `install` |
 | `IMAGE_*` | `images.conf` |
 
@@ -268,20 +373,18 @@ To add an app, add one values file, one line in `images.conf` and its catalog en
 
 ## What the installer does
 
-1. **Secrets:** created once, never overwritten (a re-run only adds missing keys; see [Secrets](#secrets)).
-2. **PostgreSQL 17** (skipped with an external `DB_HOST`), then **schema `keycloak`** (`CREATE SCHEMA IF NOT
-   EXISTS`). Keycloak starts before the Hub and keeps its tables there (`KC_DB_SCHEMA=keycloak`).
-3. **Keycloak:** imports realm `ol-hub` on first start from `charts/ol-keycloak/files/realm-ol-hub.json`.
-4. **Hub:** a pre-install/pre-upgrade Job runs the image's `migrate` mode (Hub schemas), then the Hub starts.
-   Readiness is `GET /health` on 8080.
-5. **Tenant row**, then **realm sync** (both below): admin user `ol-hub` with its tenant role. The redirect URIs
-   include the app routes.
-6. **Apps:** one Helm release per app from the universal chart `charts/ol-app` + `apps/<app>.yaml`. They start
+1. **Secrets:** created once, never overwritten (a re-run only adds missing keys; see [Secrets](#secrets)). On an upgrade from
+   3.x the encryption, signing and client secrets are taken over from the old install.
+2. **PostgreSQL 17**, or a check of your own database, then schema `keycloak`.
+3. **Keycloak:** imports realm `ol-hub` on first start from `charts/ol-keycloak/files/realm-ol-hub.json`. Your own: checked before
+   the Hub is installed. From 3.x: left as it is.
+4. **Hub:** a pre-install/pre-upgrade Job runs the image's `migrate` mode (Hub schemas), then the Hub starts
+   (`GET /health` on 8080). Then the tenant row, the sign-in settings (below; or the check) and the master licence.
+5. **Apps:** one Helm release per app from the universal chart `charts/ol-app` + `apps/<app>.yaml`. They start
    after the tenant exists, so the apps that migrate a schema per ACTIVE tenant at start do it right away.
-7. **Hub again**, with each app switched on (`<APP>_URL` + `<APP>_HOST/PORT`). An app is switched on the first
-   time only once it is Ready. After that it stays on while it is down: a later Hub upgrade (another app's
-   `add`, a re-run) keeps it. The shell still loads with one app down; only that app fails to open.
-8. **Master licence** activated through the Hub (`MASTER_LICENSE_FILE`, below).
+6. **Hub again**, with each new app switched on (`<APP>_URL` + `<APP>_HOST/PORT`). An app is switched on the first
+   time only once it is Ready. After that it stays on while it is down. The shell still loads with one app down; only that
+   app fails to open. (With a Hub 4.0.3 or earlier the licence is activated after this step.)
 
 ## Keycloak: realm `ol-hub` and the `hub-spa` redirect URIs
 
@@ -293,6 +396,9 @@ so the ConfigMap stores no secret:
 - `hub-client` secret = `${KEYCLOAK_MANAGEMENT_CLIENT_SECRET}` (secret `ol-hub-secrets`; the Hub uses the same
   value to manage users)
 - `hub-spa` first redirect URI = `${HUB_SPA_REDIRECT_URI}` (`https://<hub host>/*`)
+
+This section is about the Keycloak in the namespace that this installer made; for the others the installer only looks
+([your own](#your-own-keycloak), [from 3.x](#upgrade-from-3x)).
 
 The import happens only once (an existing realm is never overwritten). On **every** run `install.sh` then
 syncs the realm with `kcadm` inside the Keycloak pod (`./install.sh sync-keycloak` does just this step):
@@ -318,18 +424,18 @@ that value as `KEYCLOAK_ISSUER`. Every app fetches the signing keys in-cluster f
 The installer does this the same way as the official on-prem bundle (`ol-hub/ops/onprem/install.sh`) and the Hub:
 
 1. **Tenant: always, no input needed.** A fresh Hub creates no tenant and has no route to create one. So,
-   right after the Hub migration, the installer inserts the ACTIVE `operational.tenant` row by SQL, with id
+   right after the Hub migration, and only when the database has no ACTIVE tenant yet, the installer inserts the ACTIVE `operational.tenant` row by SQL, with id
    `4a6bfc5d-3bae-45a3-99b9-d1e255875adb`, the built-in tenant. At boot, OL-Integration seeds that tenant's
    admin (Keycloak user `ol-hub`, id `9a780e8b-…`) in `data_<tenant>` for every ACTIVE tenant, which is why the
    row must exist before any app starts. The realm sync then creates user `ol-hub` and its admin role.
-2. **Master licence: activated through the Hub**, as the last step (after the apps, once the admin role
-   resolves). The installer calls `PUT /backoffice/api/v1/tenants/<id>/license {"license": "<JWT>"}` as `ol-hub`,
+2. **Master licence: activated through the Hub**, right after the Hub answers (Hub 4.0.3 and earlier: after the apps, once
+   the admin role resolves). The installer calls `PUT /backoffice/api/v1/tenants/<id>/license {"license": "<JWT>"}` as `ol-hub`,
    the same call as the shell's licence screen. The Hub verifies the OpenLegacy signature, refuses expired and
    non-MASTER licences, and stores the licence itself, with the expiry truncated to the day as every app's licence check expects.
 
 | Input | Setting | Notes |
 |---|---|---|
-| Master-licence key | `MASTER_LICENSE_FILE` | A JWT signed by OpenLegacy (RS256, `licenseType: MASTER`), saved to a file. Without it the tenant exists but is unlicensed: activate it in the Hub UI, or set the file and run `./install.sh create-tenant` |
+| Master-licence key | `MASTER_LICENSE_FILE` | A JWT signed by OpenLegacy (RS256, `licenseType: MASTER`), saved to a file. Without it the tenant exists but is unlicensed: activate it in the Hub, or run `./install.sh activate-license <file>` |
 | Organization | `TENANT_ORGANIZATION` | default `OpenLegacy`; also the `company` claim in the admin's token |
 | Contact person | `TENANT_CONTACT` | default `ol-hub` |
 | Tenant id | `TENANT_ID` | Default `4a6bfc5d-3bae-45a3-99b9-d1e255875adb` (keep it). The licence's own `tenantId` does not have to match, because the Hub ties tenant and licence by licence id |
@@ -340,13 +446,13 @@ The installer does this the same way as the official on-prem bundle (`ol-hub/ops
 
 ## Secrets
 
-All secrets are in the install namespace, generated by `install.sh`. Their values are never printed:
+All secrets are in the install namespace, generated by `install.sh`. `./install.sh credentials` shows the ones people need:
 
 | Secret | Keys | Used by |
 |---|---|---|
 | `ol-db` | `OL_DB_TYPE` `OL_DB_HOST` `OL_DB_PORT` `OL_DB_NAME` `OL_DB_USER` `OL_DB_PASSWORD` | Postgres, Keycloak, the Hub and every app (`envFrom`; ol-dataiq-batch maps them to its own names) |
 | `ol-hub-secrets` | `OL_HUB_ENCRYPT_SECRET` `OL_HUB_PK_API_KEY_SIGN` `OL_INTERNAL_SERVICE_SECRET` `KEYCLOAK_MANAGEMENT_CLIENT_SECRET` | Hub, OL-Integration, Keycloak (`hub-client`) |
-| `ol-keycloak-admin` | `username` `password` | Keycloak master admin |
+| `ol-keycloak-admin` | `username` `password` | Keycloak master admin (only the Keycloak this installer made; from 3.x: secret `hub-enterprise-keycloak`) |
 | `ol-hub-admin-user` | `username` (`ol-hub`) `password` | the built-in admin `ol-hub` |
 | `<app>-secrets` | per app: encryption keys, admin passwords, `api-key` (dataiq-batch) | ol-code, ol-terminal, ol-coreiq, ol-atomiq, ol-dataiq, ol-dataiq-batch |
 | `ol-agent-runtime-secrets` | `AGENT_RUNTIME_TOKEN` | ol-agent-runtime and ol-spec (bearer token on the AI turns) |
@@ -360,22 +466,31 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | Symptom | Cause / fix |
 |---|---|
 | `bash 4+ is required` | bash 3 (macOS default): `brew install bash`, then run `install.sh` with the new bash |
-| `helm 3.8+ is required` / `Not an OpenShift cluster` | update Helm; `oc login` to the OpenShift cluster, not a plain Kubernetes context |
-| Licence activation fails with HTTP `000` | the workstation cannot reach the Hub/Keycloak Route over HTTPS (proxy, VPN, DNS). Fix access and run `./install.sh create-tenant` |
-| Pod `Pending` | not enough free CPU/memory on any worker (see [Hardware sizing](#hardware-sizing)) or no default StorageClass: `oc -n <ns> describe pod <pod>` |
-| `ImagePullBackOff` | the image is not reachable from the cluster: mirror it, set `IMAGE_*` / `IMAGE_PULL_SECRET` |
+| `helm 4 or newer is required` / `This is not an OpenShift cluster` | update Helm; `oc login` to the OpenShift cluster, not a plain Kubernetes context |
+| Licence activation fails with HTTP `000` | the workstation cannot reach the Hub/Keycloak Route over HTTPS (proxy, VPN, DNS). Fix access and run `./install.sh activate-license` |
+| The installer waits: `not scheduled: … Insufficient memory` | not enough free CPU/memory on any worker (see [Hardware sizing](#hardware-sizing)) or no default StorageClass: `oc -n <ns> describe pod <pod>` |
+| `ImagePullBackOff` | the image is not reachable from the cluster: [copy the images to your registry](#cluster-without-internet) |
 | Changing a password fails with "Check your current password" although it is right; the Hub log shows `POST /auth-service/api/v1/users/password/change 401` | `hub-client` lacks the `kc-admin-api` scope (Keycloak 26.8), so Keycloak answers every Admin API call 401: `./install.sh sync-keycloak` |
 | App answers 401 with a valid session | Issuer or JWKS: check the app's `KEYCLOAK_*` against the Keycloak section; `./install.sh sync-keycloak` |
 | App answers 403 "Tenant not found or inactive" / licence not valid | No tenant (set `MASTER_LICENSE_FILE`, `./install.sh create-tenant`), the user is not linked to it (`./install.sh sync-keycloak`), or the licence is past expiry + grace |
 | Hub / OL-Integration show a licence pop-up; Hub log `Could not resolve the tenant role for user=…` (503) | The signed-in user has no admin role in the tenant: sign in as `ol-hub` (the built-in admin), keep `TENANT_ID` at the default, `./install.sh sync-keycloak` |
 | `licence … is already stored for tenant …` | That licence was used for another tenant. Set `TENANT_ID` to the id shown to re-run for that tenant. A new tenant needs its own licence |
-| Login redirect error "Invalid parameter: redirect_uri" | The page's origin is not in `hub-spa`: add it to `EXTRA_REDIRECT_URIS`, `./install.sh sync-keycloak` |
+| Login redirect error "Invalid parameter: redirect_uri" | The page's origin is not in `hub-spa`: `./install.sh check-keycloak` names the address. Then `./install.sh sync-keycloak`, or add it in your own Keycloak. Other addresses: `EXTRA_REDIRECT_URIS` |
+| `the rules of the cluster do not allow …` / `the quota of namespace … is too small` | Nothing was installed yet. Give the list to your cluster administrator: [For the cluster administrator](#for-the-cluster-administrator) |
+| `the database's certificate is not from a public authority` / Hub APIs answer 500 `SSL handshake failed` | `DB_SSL_CA_FILE`: [Your own PostgreSQL](#your-own-postgresql) |
+| `the cluster cannot use the database …` | The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the cluster's nodes, host name, `pg_hba.conf` |
+| `KEYCLOAK_URL: … must be https://<host>/auth` | Your Keycloak answers at `/`. See [Your own Keycloak](#your-own-keycloak) |
+| `… would put the older … on the same database` | This installer is older than the installed Hub: use the newer one |
 | `/remotes/<app>/` 404 | App not switched on in the Hub (it was not Ready at its first install): re-run once it is |
 | `/remotes/<app>/` 502 | The app's pod is down: `oc -n <ns> logs deploy/<app>` |
 | A release times out | `oc -n <ns> get events --sort-by=.lastTimestamp`; then re-run (idempotent). `HELM_TIMEOUT=30m ./install.sh` for slow nodes |
 
 ## Known limits
 
+- **One pod per part**: no high availability. An upgrade or a node drain interrupts the Hub for a minute or two.
+- **Routes** use the certificate of the cluster's router. For your own host name with your own certificate, set `HUB_HOST` and
+  `KEYCLOAK_HOST` and have that name covered by the router's certificate.
+- **Your own Keycloak** must be served under `/auth`, and is used at its own address: `https://<hub>/auth` does not lead to it.
 - **Keycloak** is pinned once, by `IMAGE_KEYCLOAK` in `images.conf` (`openlegacy-keycloak:26.8.2`). Keycloak does not
   support downgrades: never install an older version over an existing realm database. The release zip from the
   ol-hub repository takes its version from that repository's `ops/onprem/versions.env`; see `VERSION` in the zip.
@@ -386,15 +501,17 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 ## Layout
 
 ```
-install.sh            entry point (install | add | remove | status | create-tenant | sync-keycloak | set-secret | uninstall)
-install.conf.example  user configuration template
+install.sh            entry point: menu, install, status, ... (./install.sh help)
+install.conf.example  settings template
 images.conf           image per component
-lib/                  common.sh (config, app catalog), secrets.sh, db.sh, keycloak.sh, tenant.sh
+lib/                  ui.sh (messages, questions), menu.sh, picklist.sh, common.sh (settings, app catalog), cluster.sh (checks),
+                      secrets.sh, db.sh, keycloak.sh, tenant.sh (tenant, licence), legacy.sh (upgrade from 3.x), credentials.sh, carry.sh
 charts/ol-postgres    PostgreSQL 17
 charts/ol-keycloak    Keycloak + realm ol-hub template (files/realm-ol-hub.json)
-charts/ol-hub         Hub + embedded gateway + migration hook; per-app Hub switches ("integrations")
+charts/ol-hub         Hub + embedded gateway + migration hook; per-app Hub switches ("integrations"); Service name of 3.x
 charts/ol-app         universal chart for every optional app
 apps/<app>.yaml       one values file per app
+generated/            rendered values, backups, realm file (never committed)
 IMAGE-CONTRACT.md     what each image must provide (for the build pipelines; not shipped in the release zip)
 ```
 

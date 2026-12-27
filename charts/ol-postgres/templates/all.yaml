@@ -31,8 +31,11 @@ spec:
       {{- with .Values.global.imagePullSecret }}
       imagePullSecrets: [{name: {{ . }}}]
       {{- end }}
+      automountServiceAccountToken: false      # nothing here calls the Kubernetes API
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: postgres
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           image: {{ .Values.image }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           ports:
@@ -54,7 +57,9 @@ spec:
             exec: {command: [sh, -c, 'pg_isready -U "$POSTGRES_USER" -h 127.0.0.1']}
             initialDelaySeconds: 30
             periodSeconds: 20
-          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- $res := deepCopy .Values.resources }}
+          {{- with .Values.global.cpuLimit }}{{ $_ := set $res.limits "cpu" . }}{{ end }}     # only where the namespace demands one
+          resources: {{- toYaml $res | nindent 12 }}
           volumeMounts:
             - {name: data, mountPath: /var/lib/postgresql/data}
             - {name: run, mountPath: /var/run/postgresql}
