@@ -16,7 +16,7 @@ env:
   KEYCLOAK_CLIENT_ID: hub-spa
   KEYCLOAK_TRUST_ALL_SSL: "true"
   OL_HUB_BACKOFFICE_URL: "{{ .Values.global.hubInternal }}/backoffice"
-  AUTH_DOMAIN: "https://{{ .Values.global.keycloakHost }}"
+  AUTH_DOMAIN: "{{ .Values.global.keycloakOrigin }}"
   OL_MCP_BASE_URL: "https://{{ .Values.global.hubHost }}/atomiq"   # MCP through the Hub gateway
   OL_DB_SCHEMA: atomiq
   JAVA_OPTS: -Xmx1024m -Xms256m

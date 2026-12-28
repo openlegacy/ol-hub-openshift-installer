@@ -34,8 +34,11 @@ spec:
       {{- with $g.imagePullSecret }}
       imagePullSecrets: [{name: {{ . }}}]
       {{- end }}
+      automountServiceAccountToken: false      # nothing here calls the Kubernetes API
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: keycloak
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           image: {{ required "image is required (IMAGE_KEYCLOAK in images.conf)" .Values.image }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           args: [start, --import-realm]
@@ -50,7 +53,7 @@ spec:
             - {name: KC_PROXY_HEADERS, value: xforwarded}
             - {name: KC_DB, value: postgres}
             - name: KC_DB_URL
-              value: jdbc:postgresql://{{ $g.db.host }}:{{ $g.db.port }}/{{ $g.db.name }}
+              value: jdbc:postgresql://{{ $g.db.host }}:{{ $g.db.port }}/{{ $g.db.name }}{{ if $g.db.ssl }}?sslmode=require{{ end }}
             - {name: KC_DB_SCHEMA, value: {{ .Values.dbSchema }}}
             - name: KC_DB_USERNAME
               valueFrom: {secretKeyRef: {name: {{ $g.dbSecret }}, key: OL_DB_USER}}
@@ -78,7 +81,9 @@ spec:
             httpGet: {path: /auth/realms/master, port: 8080}
             periodSeconds: 20
             failureThreshold: 3
-          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- $res := deepCopy .Values.resources }}
+          {{- with $g.cpuLimit }}{{ $_ := set $res.limits "cpu" . }}{{ end }}     # only where the namespace demands one
+          resources: {{- toYaml $res | nindent 12 }}
           volumeMounts:
             - name: realm
               mountPath: /opt/keycloak/data/import/ol-hub.json

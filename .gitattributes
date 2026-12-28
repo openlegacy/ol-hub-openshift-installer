@@ -1,0 +1,2 @@
+# The scripts run in Linux, macOS or WSL: always LF, also when the repository is cloned on Windows
+* text=auto eol=lf

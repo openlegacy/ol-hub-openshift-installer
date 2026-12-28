@@ -11,6 +11,9 @@ spec:
   template:
     metadata:
       labels: {app: {{ .Values.name }}}
+      {{- with $g.db.caHash }}
+      annotations: {openlegacy.com/db-ca: {{ . | quote }}}     # a new CA restarts the Hub
+      {{- end }}
     spec:
       # no <SVC>_PORT=tcp://... env from the namespace's Services: it collides with the gateway's own
       # <APP>_PORT vars (HUB-EMBEDDED-GATEWAY-RUNBOOK.md, "invalid port in upstream")
@@ -18,8 +21,35 @@ spec:
       {{- with $g.imagePullSecret }}
       imagePullSecrets: [{name: {{ . }}}]
       {{- end }}
+      {{- if $g.db.caConfigMap }}
+      # The Hub checks the database's certificate against Java's truststore: the public CAs + the one of the database
+      initContainers:
+        - name: db-ca
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          image: {{ .Values.image }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          command: [bash, -ec]
+          args:
+            - |
+              cd /trust && cp "$JAVA_HOME/lib/security/cacerts" cacerts && chmod u+w cacerts
+              cp /db-ca/ca.crt ca.crt
+              awk '/BEGIN CERTIFICATE/ {n++} n {print > ("db-" n ".pem")}' /db-ca/ca.crt
+              for f in db-*.pem; do
+                "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias "$f" -file "$f" -keystore cacerts -storepass changeit
+              done
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi{{ with $g.cpuLimit }}, cpu: {{ . | quote }}{{ end }}}}
+          volumeMounts:
+            - {name: db-ca, mountPath: /db-ca}
+            - {name: trust, mountPath: /trust}
+      volumes:
+        - {name: db-ca, configMap: {name: {{ $g.db.caConfigMap }}}}
+        - {name: trust, emptyDir: {}}
+      {{- end }}
+      automountServiceAccountToken: false      # nothing here calls the Kubernetes API
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: hub
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           image: {{ .Values.image }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           {{- with .Values.javaOpts }}
@@ -34,6 +64,11 @@ spec:
             - secretRef: {name: {{ $g.dbSecret }}}
           env:
 {{ include "ol-hub.env" . | indent 12 }}
+            {{- if $g.db.caConfigMap }}
+            - {name: JAVA_TOOL_OPTIONS, value: "-Djavax.net.ssl.trustStore=/trust/cacerts"}
+          volumeMounts:
+            - {name: trust, mountPath: /trust, readOnly: true}
+            {{- end }}
           # nginx opens 8080 before the JVM is up; /health answers 200 only once the JVM does
           startupProbe:
             httpGet: {path: /health, port: 8080}
@@ -47,7 +82,9 @@ spec:
             httpGet: {path: /health, port: 8080}
             periodSeconds: 20
             failureThreshold: 3
-          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- $res := deepCopy .Values.resources }}
+          {{- with $g.cpuLimit }}{{ $_ := set $res.limits "cpu" . }}{{ end }}     # only where the namespace demands one
+          resources: {{- toYaml $res | nindent 12 }}
 ---
 apiVersion: v1
 kind: Service
@@ -62,6 +99,19 @@ spec:
     - {name: auth, port: 9095, targetPort: 9095}
     - {name: flag, port: 9096, targetPort: 9096}
     - {name: notify, port: 9097, targetPort: 9097}
+{{- if .Values.legacyService.enabled }}
+---
+# 3.x name of the Hub: port 80, and the port name the 3.x Route points at
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.legacyService.name }}
+  labels: {app: {{ .Values.name }}}
+spec:
+  selector: {app: {{ .Values.name }}}
+  ports:
+    - {name: http, port: 80, targetPort: 8080}
+{{- end }}
 {{- if .Values.route.enabled }}
 ---
 # Public origin of the Hub shell and every mounted app (the gateway route)
@@ -99,8 +149,11 @@ spec:
       {{- with $g.imagePullSecret }}
       imagePullSecrets: [{name: {{ . }}}]
       {{- end }}
+      automountServiceAccountToken: false      # nothing here calls the Kubernetes API
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: migrate
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           image: {{ .Values.image }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           args: [migrate, {{ .Values.javaOpts | quote }}]
@@ -108,5 +161,5 @@ spec:
             - secretRef: {name: {{ $g.dbSecret }}}
           resources:
             requests: {cpu: 100m, memory: 512Mi}
-            limits: {memory: 1Gi}
+            limits: {memory: 1Gi{{ with $g.cpuLimit }}, cpu: {{ . | quote }}{{ end }}}
 {{- end }}
