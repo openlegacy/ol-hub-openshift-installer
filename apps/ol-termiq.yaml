@@ -14,7 +14,7 @@ env:
   KEYCLOAK_REALM_NAME: ol-hub
   KEYCLOAK_CLIENT_ID: hub-spa
   KEYCLOAK_TRUST_ALL_SSL: "true"
-  AUTH_DOMAIN: "https://{{ .Values.global.keycloakHost }}"
+  AUTH_DOMAIN: "{{ .Values.global.keycloakOrigin }}"
   OL_MCP_OAUTH_BASE_URL: "https://{{ .Values.global.hubHost }}/termiq-backend"   # MCP through the Hub gateway
   BACKOFFICE_SERVICE_URL: "{{ .Values.global.hubInternal }}/backoffice"
   # OL-Integration, not the Hub (the Hub JVM answers /backend with 501)

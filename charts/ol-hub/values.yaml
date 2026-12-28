@@ -29,15 +29,15 @@ env:
   OL_RBAC_WRITE_SOURCE: hub
   OL_INTERNAL_SERVICE_SECRET_ENFORCED: "true"
   # Browser login origin (the Hub SPA's authDomain) and the in-cluster realm for JWKS / admin calls
-  AUTH_DOMAIN: "https://{{ .Values.global.keycloakHost }}"
-  HUB_IAM_URL: "https://{{ .Values.global.keycloakService }}/auth/realms/ol-hub"
-  BACKOFFICE_IAM_URL: "https://{{ .Values.global.keycloakService }}/auth/realms/ol-hub"
-  KEYCLOAK_BASE_URL: "https://{{ .Values.global.keycloakService }}"
+  AUTH_DOMAIN: "{{ .Values.global.keycloakOrigin }}"
+  HUB_IAM_URL: "{{ .Values.global.keycloakInternal }}/realms/ol-hub"
+  BACKOFFICE_IAM_URL: "{{ .Values.global.keycloakInternal }}/realms/ol-hub"
+  KEYCLOAK_BASE_URL: "{{ .Values.global.keycloakInternalOrigin }}"   # the Hub adds /auth itself
   KEYCLOAK_MANAGEMENT_CLIENT_ID: hub-client
   # Embedded gateway (CONTRACT.md §2): an app's routes are on only while its <APP>_HOST is set
   OL_HUB_EMBEDDED_GATEWAY: "true"
-  KEYCLOAK_HOST: "{{ .Values.global.keycloakService }}.{{ .Release.Namespace }}.svc.cluster.local"
-  KEYCLOAK_PORT: "443"
+  KEYCLOAK_HOST: "{{ .Values.global.keycloakInternalHost }}"
+  KEYCLOAK_PORT: "{{ .Values.global.keycloakInternalPort }}"
 
 # Secret env from global.hubSecret (generated once by install.sh, never rotated in place)
 secretEnv:
@@ -45,6 +45,15 @@ secretEnv:
   - OL_HUB_PK_API_KEY_SIGN
   - OL_INTERNAL_SERVICE_SECRET
   - KEYCLOAK_MANAGEMENT_CLIENT_SECRET
+# The same, for keys only some installs have (carried over from 3.x)
+optionalSecretEnv:
+  - OL_HUB_DB_ENCRYPTION_SECRET
+
+# The Service name of 3.x (HUB-197): generated projects and API clients inside the cluster call http://hub-enterprise.
+# install.sh switches it on when it upgrades a 3.x install, and keeps it on.
+legacyService:
+  enabled: false
+  name: hub-enterprise
 
 # Apps switched on in the Hub shell / gateway. install.sh sets apps.<name>=true after the app is Ready
 # (runbooks: set the Hub switch and the route together, after the app answers).
@@ -113,8 +122,12 @@ integrations:
 
 global:
   hubHost: hub.example.com
-  keycloakHost: keycloak.example.com
-  keycloakService: hub-enterprise-keycloak
+  # Keycloak (install.sh write_global_values): the address browsers use, and the one pods use
+  keycloakOrigin: https://keycloak.example.com
+  keycloakInternalOrigin: https://hub-enterprise-keycloak
+  keycloakInternal: https://hub-enterprise-keycloak/auth
+  keycloakInternalHost: hub-enterprise-keycloak
+  keycloakInternalPort: "443"
   appHosts: {}
   dbSecret: ol-db
   hubSecret: ol-hub-secrets

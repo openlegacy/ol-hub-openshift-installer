@@ -13,8 +13,8 @@ envFromDb: false
 emptyDirs: [/tmp]
 env:
   SERVER_PORT: "8089"
-  BATCH_META_DATASOURCE_URL: "jdbc:postgresql://{{ .Values.global.db.host }}:{{ .Values.global.db.port }}/{{ .Values.global.db.name }}"
-  BATCH_IMPORT_WRITER_DATASOURCE_URL: "jdbc:postgresql://{{ .Values.global.db.host }}:{{ .Values.global.db.port }}/{{ .Values.global.db.name }}?reWriteBatchedInserts=true"
+  BATCH_META_DATASOURCE_URL: "jdbc:postgresql://{{ .Values.global.db.host }}:{{ .Values.global.db.port }}/{{ .Values.global.db.name }}{{ if .Values.global.db.ssl }}?sslmode=require{{ end }}"
+  BATCH_IMPORT_WRITER_DATASOURCE_URL: "jdbc:postgresql://{{ .Values.global.db.host }}:{{ .Values.global.db.port }}/{{ .Values.global.db.name }}?reWriteBatchedInserts=true{{ if .Values.global.db.ssl }}&sslmode=require{{ end }}"
   BATCH_CONTROL_ENABLED: "false"   # the stop endpoint is unauthenticated
 dbEnv:
   BATCH_META_DATASOURCE_USERNAME: OL_DB_USER

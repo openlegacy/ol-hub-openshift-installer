@@ -34,9 +34,15 @@ Read with: `README.md` (how the installer works), `images.conf` (the image of ev
 - One HTTP port, a **health path that answers 200 without a token** (the installer's startup/readiness/liveness
   probe), and no other process needed in the pod.
 - Database: the shared Postgres; credentials arrive as `OL_DB_TYPE/HOST/PORT/NAME/USER/PASSWORD` (secret
-  `ol-db`, envFrom). An image that defaults to H2 (`OL_DB_TYPE=h2`) must switch on `OL_DB_TYPE=postgres`.
+  `ol-db`, envFrom), and `OL_DB_FORCE_SSL=true` when a customer's own database is used encrypted: the image must then
+  use TLS on **every** connection it opens (migration and pool). The Hub's pool (`PgPoolUtils`) checks the certificate
+  against Java's truststore (HUB-106); so does OL-Integration. The installer gives both the customer's CA through
+  `JAVA_TOOL_OPTIONS` (Node: `NODE_EXTRA_CA_CERTS`): an entrypoint must not overwrite these. An image
+  uses only its own schemas; OL-Integration also creates extension `pg_trgm` and a table in schema `public`, so the
+  database user must own the database. An image that defaults to H2 (`OL_DB_TYPE=h2`) must switch on `OL_DB_TYPE=postgres`.
 - Hub sign-in through Keycloak realm `ol-hub` (client `hub-spa`): JWKS from the in-cluster
-  `https://hub-enterprise-keycloak/auth` (self-signed → trust-all), browser login at the Keycloak route.
+  `https://hub-enterprise-keycloak/auth` (self-signed → trust-all), browser login at the Keycloak route. With a customer's
+  own Keycloak both are the customer's address: take them from the env, never assume the Service name.
   Apps that compare the token issuer get `KEYCLOAK_ISSUER=https://<keycloak-route>/auth/realms/ol-hub`.
 - Tenant from the token claim `https://ol.tenants/tenantId`. Default tenant `4a6bfc5d-3bae-45a3-99b9-d1e255875adb`,
   admin = Keycloak user `ol-hub` id `9a780e8b-ba98-4f0c-8424-4e4cc27b1f67` (fixed ids — see §3).
@@ -50,7 +56,7 @@ Read with: `README.md` (how the installer works), `images.conf` (the image of ev
 **Verifying a new image against the installer**
 ```sh
 # in the installer folder, with oc logged in to a test cluster
-IMAGE_<APP>=<new ref> ./install.sh --dry-run          # renders; checks env/probes/volumes
+IMAGE_<APP>=<new ref> ./install.sh install --dry-run -y          # renders; checks env/probes/volumes
 IMAGE_<APP>=<new ref> ./install.sh add <app>          # installs/upgrades just that app (+ deps)
 ./install.sh status                                    # pods, Hub /config, every /remotes/*/remoteEntry.json
 ```
