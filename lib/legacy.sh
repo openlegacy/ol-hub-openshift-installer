@@ -395,6 +395,14 @@ rollback_undo() {      # from on_exit
   ROLLBACK_PARTS=()
 }
 
+# Helm 4 applies server-side: --force-conflicts lets the release win over manual edits. A release that Helm 3 wrote stays
+# on the client-side way ("csa", or no method at all), and there Helm 4 refuses that option.
+helm_ssa() {   # helm_ssa <release> -> HELM_SSA
+  local m; HELM_SSA=()
+  m=$(helm -n "$NAMESPACE" get metadata "$1" -o json) || die "Helm cannot read release $1"
+  [[ "$(jq -r '.applyMethod // empty' <<<"$m")" != ssa ]] || HELM_SSA=(--force-conflicts)
+}
+
 # Only the schemas of the backup are replaced; in one transaction, so a failure leaves the database as it is.
 # Piped, never on disk: it is the whole database as plain text. No COMMIT unless the backup was read to its end.
 # transaction_timeout: pg_dump 17 writes it, PostgreSQL 14-16 does not know it.
@@ -446,7 +454,8 @@ rollback_3x() {   # rollback_3x <file>
   # brings back the Service of 3.x and starts the old Hub and Keycloak
   keep=$(mktemp -d); chmod 700 "$keep"
   legacy_save_secrets "$keep" || { rm -rf "$keep"; die "cannot read the secrets of 3.x. The database is back as it was before the upgrade; run the same command again"; }
-  helm -n "$NAMESPACE" rollback "$LEGACY_RELEASE" "$rev" --force-conflicts >/dev/null || { rm -rf "$keep"; die "helm could not start the 3.x release again (helm -n $NAMESPACE rollback $LEGACY_RELEASE $rev --force-conflicts)"; }
+  helm_ssa "$LEGACY_RELEASE"
+  helm -n "$NAMESPACE" rollback "$LEGACY_RELEASE" "$rev" "${HELM_SSA[@]}" >/dev/null || { rm -rf "$keep"; die "helm could not start the 3.x release again (helm -n $NAMESPACE rollback $LEGACY_RELEASE $rev ${HELM_SSA[*]})"; }
   legacy_restore_secrets "$keep" || warn "the secrets of 3.x could not be set back to what they were: compare them with Helm's (oc -n $NAMESPACE get secret hub-enterprise)"
   rm -rf "$keep"
   legacy_new_db_password
