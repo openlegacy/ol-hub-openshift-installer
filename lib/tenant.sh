@@ -16,32 +16,84 @@
 
 b64url_decode() { local s; s=$(tr '_-' '/+'); while (( ${#s} % 4 )); do s="$s="; done; printf '%s' "$s" | openssl base64 -d -A; }
 
-# Decode + validate MASTER_LICENSE_FILE locally -> LIC_JWT, LIC_PAYLOAD (JSON), LIC_ID
-read_license() {
-  [[ -f "$MASTER_LICENSE_FILE" ]] || die "MASTER_LICENSE_FILE '$MASTER_LICENSE_FILE' not found"
-  LIC_JWT=$(tr -d ' \r\n\t' < "$MASTER_LICENSE_FILE")
-  [[ "$LIC_JWT" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || die "$MASTER_LICENSE_FILE is not a JWT (header.payload.signature)"
-  local hdr; hdr=$(cut -d. -f1 <<<"$LIC_JWT" | b64url_decode) || die "licence header is not base64url"
-  LIC_PAYLOAD=$(cut -d. -f2 <<<"$LIC_JWT" | b64url_decode) || die "licence payload is not base64url"
-  jq -e . >/dev/null 2>&1 <<<"$LIC_PAYLOAD" || die "licence payload is not JSON"
-  [[ "$(jq -r '.alg // ""' <<<"$hdr")" == RS256 ]] || warn "licence alg is '$(jq -r '.alg // "?"' <<<"$hdr")' (expected RS256)"
-  [[ "$(jq -r '.licenseType // ""' <<<"$LIC_PAYLOAD")" == MASTER ]] || die "not a MASTER licence (licenseType=$(jq -r '.licenseType // "?"' <<<"$LIC_PAYLOAD"))"
-  local f; for f in masterLicenseId expirationDate gracePeriodDays tenantId issueDate; do
-    jq -e --arg f "$f" 'has($f) and .[$f] != null' >/dev/null <<<"$LIC_PAYLOAD" || die "licence has no $f (the Hub refuses it)"
+# Check a licence file here, before anything is installed -> LIC_JWT, LIC_ID, LIC_EXP, LIC_GRACE; 1 with LIC_ERR
+check_license() {   # check_license <file>
+  local file=$1 payload f
+  LIC_ERR=""
+  [[ -f "$file" ]] || { LIC_ERR="File not found: $file"; return 1; }
+  LIC_JWT=$(tr -d ' \r\n\t' < "$file" | tr -d '\000')
+  [[ "$LIC_JWT" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || { LIC_ERR="$file is not a licence key (it should be the .jwt file from OpenLegacy)"; return 1; }
+  payload=$(cut -d. -f2 <<<"$LIC_JWT" | b64url_decode 2>/dev/null || true)
+  jq -e type >/dev/null 2>&1 <<<"$payload" || { LIC_ERR="The licence in $file cannot be read (is the file complete?)"; return 1; }
+  [[ "$(jq -r '.licenseType // ""' <<<"$payload")" == MASTER ]] || { LIC_ERR="$file is not a master licence. Ask OpenLegacy for the master-licence key"; return 1; }
+  for f in masterLicenseId expirationDate gracePeriodDays tenantId issueDate; do
+    jq -e --arg f "$f" '.[$f] != null' >/dev/null <<<"$payload" || { LIC_ERR="The licence in $file has no $f - ask OpenLegacy for a new one"; return 1; }
   done
-  LIC_ID=$(jq -r .masterLicenseId <<<"$LIC_PAYLOAD")
-  local exp grace; exp=$(jq -r '.expirationDate' <<<"$LIC_PAYLOAD"); grace=$(jq -r .gracePeriodDays <<<"$LIC_PAYLOAD")
-  if [[ "$(jq -rn --arg e "$exp" --argjson g "$grace" '(($e|sub("\\.[0-9]+";"")|fromdateiso8601) + $g*86400) < now')" == true ]]; then
-    die "licence $LIC_ID expired on $exp and its $grace-day grace period is over - the Hub refuses it"
+  LIC_ID=$(jq -r .masterLicenseId <<<"$payload"); LIC_EXP=$(jq -r .expirationDate <<<"$payload"); LIC_GRACE=$(jq -r .gracePeriodDays <<<"$payload")
+  if [[ "$(jq -rn --arg e "$LIC_EXP" --argjson g "$LIC_GRACE" '(($e|sub("\\.[0-9]+";"")|fromdateiso8601) + $g*86400) < now' 2>/dev/null)" == true ]]; then
+    LIC_ERR="The licence expired on ${LIC_EXP%%T*} and its $LIC_GRACE-day grace period is over: OL-Hub refuses it. Ask OpenLegacy for a new one"; return 1
   fi
-  info "licence $LIC_ID: expires $exp, grace $grace days"
+  return 0
+}
+read_license() {
+  check_license "$MASTER_LICENSE_FILE" || die "$LIC_ERR"
+  info "Licence:    $(basename "$MASTER_LICENSE_FILE") ($LIC_ID), valid until ${LIC_EXP%%T*}"
 }
 
-tenant_id_target() { echo "${CONF_TENANT_ID:-$DEFAULT_TENANT_ID}"; }
+# The licence is kept as master-license.jwt beside install.sh (in .gitignore)
+keep_license_file() {   # keep_license_file <file>
+  local dest="$ROOT/master-license.jwt"
+  if [[ "$1" != "$dest" ]]; then
+    if [[ -f "$dest" ]] && ! cmp -s "$1" "$dest"; then mv "$dest" "$dest.previous"; fi
+    ( umask 077; cat "$1" > "$dest" )
+  fi
+  chmod 600 "$dest" 2>/dev/null || true
+  MASTER_LICENSE_FILE=$dest
+  if [[ "${CONF_EXISTS:-true}" == true ]]; then set_conf MASTER_LICENSE_FILE ./master-license.jwt; fi
+}
+# Ask for the licence file until a good one is given; Enter without one = later (in the Hub)
+ask_license() {
+  local def="" f found=()
+  if [[ -f "$ROOT/master-license.jwt" ]]; then def=./master-license.jwt
+  else
+    mapfile -t found < <(cd "$ROOT" && ls -1 ./*.jwt 2>/dev/null || true)
+    (( ${#found[@]} != 1 )) || def=${found[0]}
+  fi
+  echo "     The .jwt file you received from OpenLegacy. Easiest: copy it into this"
+  echo "     folder first. You can also type its full path."
+  echo "     No file yet? Press Enter: you can give the licence later, in OL-Hub or with"
+  echo "     ./install.sh activate-license <file>. The apps work only with a licence."
+  echo
+  while :; do
+    ask f "     Licence file" "$def"
+    f=${f#[\"\']}; f=${f%[\"\']}
+    if [[ -z "$f" ]]; then MASTER_LICENSE_FILE=""; return 0; fi
+    if [[ "$f" == "$def" ]]; then f="$ROOT/${f#./}"; else f=$(abs_path "$f" || true); fi
+    if check_license "$f"; then break; fi
+    echo "     $LIC_ERR"
+    [[ "$f" != "$ROOT/${def#./}" ]] || def=""
+  done
+  printf '     %sOK%s  master licence, valid until %s\n' "$C_GREEN" "$C_RESET" "${LIC_EXP%%T*}"
+  keep_license_file "$f"
+}
 
-# 1. The ACTIVE tenant row (idempotent). Columns as in ol-hub/ops/onprem/install.sh.
+tenant_id_target() { echo "${CONF_TENANT_ID:-${TENANT_PREF:-$DEFAULT_TENANT_ID}}"; }
+
+# The tenant's licence as the Hub stores it: "<id>|<expiry>", "none|", or nothing when there is no tenant
+tenant_license() {
+  psql_c "SELECT coalesce(m.id::text,'none') || '|' || coalesce(to_char(m.expiration_date AT TIME ZONE 'UTC','YYYY-MM-DD'),'') FROM operational.tenant t LEFT JOIN operational.master_license m ON m.id = t.master_license_id WHERE t.id = '$(tenant_id_target)';" 2>/dev/null | head -1 || true
+}
+
+# 1. The ACTIVE tenant row (idempotent). Columns as in ol-hub/ops/onprem/install.sh. A database that already has a
+#    tenant (an upgrade from 3.x, your own database) keeps it: no second one, unless TENANT_ID asks for it.
 seed_tenant() {
-  section "Tenant"
+  if [[ -z "$CONF_TENANT_ID" ]]; then
+    read_tenant
+    if [[ -n "$TENANT_ID" ]]; then
+      TENANT_PREF=$TENANT_ID; TENANT_ORGANIZATION=${TENANT_ORG:-$TENANT_ORGANIZATION}
+      ok "tenant $TENANT_ID ($TENANT_ORGANIZATION) is there"; return 0
+    fi
+  fi
   local tid; tid=$(tenant_id_target)
   [[ "$tid" =~ ^[0-9a-fA-F-]{36}$ ]] || die "TENANT_ID '$tid' is not a UUID"
   local contact=${TENANT_CONTACT:-${HUB_ADMIN_USER:-ol-hub}}
@@ -59,18 +111,22 @@ SQL
 
 # Admin token for user ol-hub (hub-spa password grant) -> stdout. Never printed by callers.
 admin_token() {
-  local pw; pw=$(secret_value ol-hub-admin-user password)
-  curl -sk --max-time 30 -d grant_type=password -d client_id=hub-spa -d "username=$HUB_ADMIN_USER" \
-    --data-urlencode "password=$pw" "https://${KEYCLOAK_HOST}/auth/realms/ol-hub/protocol/openid-connect/token" \
-    | jq -r '.access_token // empty'
+  secret_value ol-hub-admin-user password \
+    | kc_https --max-time 30 -d grant_type=password -d client_id=hub-spa -d "username=$HUB_ADMIN_USER" \
+        --data-urlencode password@- "$KC_PUBLIC/realms/ol-hub/protocol/openid-connect/token" 2>/dev/null \
+    | jq -r '.access_token // empty' 2>/dev/null || true
 }
 
 # 2. Licence activation through the Hub (idempotent).
 activate_license() {
-  [[ -n "$MASTER_LICENSE_FILE" ]] || { warn "MASTER_LICENSE_FILE not set - the tenant has no licence; activate it in the Hub UI or set it and run ./install.sh create-tenant"; return 0; }
-  section "Master licence"
+  local tid row; tid=$(tenant_id_target)
+  if [[ -z "$MASTER_LICENSE_FILE" ]]; then
+    row=$(tenant_license)
+    if [[ -n "$row" && "${row%%|*}" != none ]]; then ok "the tenant has a licence, valid until ${row#*|}"
+    else warn "the tenant has no licence yet: activate one in OL-Hub (it asks for it after sign-in), or run ./install.sh activate-license <file>"; fi
+    return 0
+  fi
   read_license
-  local tid; tid=$(tenant_id_target)
 
   # One licence, one tenant
   local owner; owner=$(psql_c "SELECT tenant_id FROM operational.master_license WHERE id = '$LIC_ID';" | head -1 || true)
@@ -89,20 +145,25 @@ activate_license() {
   # changed in the Keycloak UI) is needed on a re-install.
   local linked; linked=$(psql_c "SELECT to_char(m.expiration_date AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI') FROM operational.tenant t JOIN operational.master_license m ON m.id = t.master_license_id WHERE t.id = '$tid' AND m.id = '$LIC_ID';" | head -1 || true)
   if [[ -n "$linked" ]]; then
-    ok "licence $LIC_ID already active for tenant $tid (stored expiry $linked UTC) - skipped"
+    ok "the licence is active already, valid until ${linked%% *}"
     return 0
   fi
 
   local tok i code body; body=$(mktemp); chmod 600 "$body"
   for i in 1 2 3 4 5 6; do   # the admin role may take a moment to resolve right after the apps start
     tok=$(admin_token)
-    [[ -n "$tok" ]] || { rm -f "$body"; die "no token for user '$HUB_ADMIN_USER' from https://${KEYCLOAK_HOST} (./install.sh sync-keycloak)"; }
+    if [[ -z "$tok" ]]; then   # its password was changed, or this Keycloak has no such user: a person has to do it
+      rm -f "$body"
+      warn "the licence is not active yet: the installer cannot sign in as '$HUB_ADMIN_USER' (its password is not the one in secret ol-hub-admin-user)."
+      info "Sign in to https://$HUB_HOST as an administrator and activate $(basename "$MASTER_LICENSE_FILE") there"
+      LICENSE_PENDING=true; return 0
+    fi
     code=$(jq -n --arg l "$LIC_JWT" '{license:$l}' | curl -sk --max-time 60 -o "$body" -w '%{http_code}' -X PUT \
       -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' --data-binary @- \
       "https://${HUB_HOST}/backoffice/api/v1/tenants/${tid}/license")
     [[ "$code" == 2* ]] && break
     [[ "$code" == 503 || "$code" == 000 ]] || break   # 4xx: refused for good
-    info "  Hub answered $code - retrying in 10s ($i/6)"; sleep 10
+    info "  OL-Hub answered $code - retrying in 10s ($i/6)"; sleep 10
   done
   unset tok
   if [[ "$code" != 2* ]]; then
@@ -111,15 +172,15 @@ activate_license() {
   fi
   rm -f "$body"
 
-  local row; row=$(psql_c "SELECT coalesce(m.id::text,'none') || '|' || coalesce(to_char(m.expiration_date AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI'),'') FROM operational.tenant t LEFT JOIN operational.master_license m ON m.id = t.master_license_id WHERE t.id = '$tid';" | head -1)
-  [[ "${row%%|*}" == "$LIC_ID" ]] || die "the Hub accepted the licence but tenant $tid is linked to '${row%%|*}'"
-  ok "licence $LIC_ID activated for tenant $tid (stored expiry ${row#*|} UTC)"
+  row=$(tenant_license)
+  [[ "${row%%|*}" == "$LIC_ID" ]] || die "OL-Hub accepted the licence but tenant $tid is linked to '${row%%|*}'"
+  ok "licence $LIC_ID is active, valid until ${row#*|}"
 }
 
-# ./install.sh create-tenant : the same three steps on an existing install
+# ./install.sh create-tenant : the same steps on an existing install
 create_tenant() {
   [[ -z "$MASTER_LICENSE_FILE" ]] || read_license
   seed_tenant
-  keycloak_sync
+  keycloak_apply
   activate_license
 }
