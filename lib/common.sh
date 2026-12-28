@@ -197,7 +197,7 @@ load_config() {
   : "${STORAGE_CLASS:=}" "${EXTRA_REDIRECT_URIS:=}" "${IMAGE_PULL_SECRET:=}"
   : "${DB_HOST:=}" "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}" "${DB_PASSWORD:=}" "${DB_SSL:=false}" "${DB_SSL_CA_FILE:=}" "${CPU_LIMIT:=}" "${NETWORK_POLICIES:=auto}"
   # Your own Keycloak (lib/keycloak.sh): its address up to and including /auth, and the secret of client hub-client
-  : "${KEYCLOAK_URL:=}" "${KEYCLOAK_INTERNAL_URL:=}" "${KEYCLOAK_CLIENT_SECRET:=}"
+  : "${KEYCLOAK_URL:=}" "${KEYCLOAK_INTERNAL_URL:=}" "${KEYCLOAK_CLIENT_SECRET:=}" "${KEYCLOAK_CA:=}"
   : "${KEYCLOAK_MANAGE:=auto}" "${UPGRADE_BACKUP:=true}"
   : "${IMAGE_PULL_POLICY:=Always}" "${IMAGE_REGISTRY:=}"
   [[ -z "$NAMESPACE_OPT" ]] || NAMESPACE=$NAMESPACE_OPT
@@ -212,6 +212,9 @@ load_config() {
   CONF_TENANT_ID=$TENANT_ID   # read_tenant() overwrites TENANT_ID with what it finds in the database
   if [[ -n "$DB_SSL_CA_FILE" && "$DB_SSL_CA_FILE" != /* ]]; then
     DB_SSL_CA_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${DB_SSL_CA_FILE#./}"
+  fi
+  if [[ -n "$KEYCLOAK_CA" && "$KEYCLOAK_CA" != /* ]]; then
+    KEYCLOAK_CA="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${KEYCLOAK_CA#./}"
   fi
   if [[ -n "$MASTER_LICENSE_FILE" && "$MASTER_LICENSE_FILE" != /* ]]; then
     MASTER_LICENSE_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${MASTER_LICENSE_FILE#./}"

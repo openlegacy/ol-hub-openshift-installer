@@ -69,7 +69,22 @@ kc_exec() {   # kc_exec '$K get ...' ; stdin is passed through
   oc -n "$NAMESPACE" exec -i "$KC_POD" -- bash -c "$KC_PRELUDE$1"
 }
 
-realm_answers() { [[ "$(curl -sk --max-time 15 -o /dev/null -w '%{http_code}' "$KC_PUBLIC/realms/ol-hub" 2>/dev/null)" == 200 ]]; }
+# Your own Keycloak (KEYCLOAK_URL) is somewhere else, and secrets go there over the network: its certificate is always
+# checked. The one in the namespace has the certificate of this cluster's own address.
+kc_https() {   # kc_https <curl args...>
+  if [[ "$KC_MODE" != external ]]; then curl -sk "$@"
+  elif [[ -n "$KEYCLOAK_CA" ]]; then curl -s --cacert "$KEYCLOAK_CA" "$@"
+  else curl -s "$@"; fi
+}
+kc_untrusted() {   # -> 0: this computer does not trust the certificate of KEYCLOAK_URL (KC_TLS_ERR says why)
+  local rc=0; KC_TLS_ERR=""
+  [[ "$KC_MODE" == external ]] || return 1
+  if [[ -n "$KEYCLOAK_CA" ]] && ! ca_file_ok "$KEYCLOAK_CA"; then KC_TLS_ERR="KEYCLOAK_CA: $CA_ERR"; return 0; fi
+  KC_TLS_ERR=$(kc_https -S --max-time 30 -o /dev/null "$KC_PUBLIC/realms/ol-hub" 2>&1) || rc=$?
+  KC_TLS_ERR=$(sed -n '1s/^curl: *//p' <<<"$KC_TLS_ERR")
+  [[ $rc == 51 || $rc == 60 || $rc == 77 ]]
+}
+realm_answers() { [[ "$(kc_https --max-time 15 -o /dev/null -w '%{http_code}' "$KC_PUBLIC/realms/ol-hub" 2>/dev/null)" == 200 ]]; }
 wait_realm() {
   local i
   for i in $(seq 1 60); do realm_answers && return 0; sleep 5; done
@@ -92,17 +107,17 @@ hub_client_secret() {   # given for this run; before an upgrade the one of the 3
 }
 hub_client_token() {   # -> stdout: hub-client's own token; empty when Keycloak refuses the secret
   hub_client_secret \
-    | curl -sk --max-time 30 -d grant_type=client_credentials -d client_id=hub-client --data-urlencode client_secret@- \
+    | kc_https --max-time 30 -d grant_type=client_credentials -d client_id=hub-client --data-urlencode client_secret@- \
         "$KC_PUBLIC/realms/ol-hub/protocol/openid-connect/token" 2>/dev/null | jq -r '.access_token // empty' 2>/dev/null || true
 }
 kc_api() {   # kc_api <path under /admin/realms/ol-hub/> <answer file> -> HTTP code (token in $KC_TOK)
   printf 'Authorization: Bearer %s' "$KC_TOK" \
-    | curl -sk --max-time 30 -H @- -o "$2" -w '%{http_code}' "$KC_PUBLIC/admin/realms/ol-hub/$1" 2>/dev/null || true
+    | kc_https --max-time 30 -H @- -o "$2" -w '%{http_code}' "$KC_PUBLIC/admin/realms/ol-hub/$1" 2>/dev/null || true
 }
 # Does hub-spa accept this address? Asks for the login page as a browser does.
 redirect_accepted() {   # redirect_accepted <uri> -> 0 yes
   local code
-  code=$(curl -sk --max-time 30 -o /dev/null -w '%{http_code}' -G "$KC_PUBLIC/realms/ol-hub/protocol/openid-connect/auth" \
+  code=$(kc_https --max-time 30 -o /dev/null -w '%{http_code}' -G "$KC_PUBLIC/realms/ol-hub/protocol/openid-connect/auth" \
     -d client_id=hub-spa -d response_type=code -d scope=openid -d code_challenge_method=S256 \
     -d code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM --data-urlencode "redirect_uri=$1" 2>/dev/null)
   [[ "$code" =~ ^[23] ]]
@@ -119,6 +134,11 @@ kc_unchecked() {   # kc_unchecked <HTTP code> <what> <where to look>
 keycloak_check() {
   local tmp code uri n=0
   KC_MISSING=(); KC_UNCHECKED=0
+  if kc_untrusted; then
+    kc_missing "this computer does not trust the certificate of $KC_PUBLIC, so no secret is sent there: $KC_TLS_ERR" \
+      "KEYCLOAK_CA in $(basename "$CONF_FILE"): a file with the CA certificate (PEM) that signed your Keycloak's certificate. That certificate must name this host and be in date"
+    return 1
+  fi
   if ! realm_answers; then
     if [[ "$LEGACY" == no ]]; then kc_missing "realm ol-hub does not answer at $KC_PUBLIC/realms/ol-hub" "import the realm file: ./install.sh keycloak-realm writes it"
     else       # the realm is there since 3.x: a second import would be wrong

@@ -112,7 +112,7 @@ SQL
 # Admin token for user ol-hub (hub-spa password grant) -> stdout. Never printed by callers.
 admin_token() {
   secret_value ol-hub-admin-user password \
-    | curl -sk --max-time 30 -d grant_type=password -d client_id=hub-spa -d "username=$HUB_ADMIN_USER" \
+    | kc_https --max-time 30 -d grant_type=password -d client_id=hub-spa -d "username=$HUB_ADMIN_USER" \
         --data-urlencode password@- "$KC_PUBLIC/realms/ol-hub/protocol/openid-connect/token" 2>/dev/null \
     | jq -r '.access_token // empty' 2>/dev/null || true
 }

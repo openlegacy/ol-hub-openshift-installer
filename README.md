@@ -318,7 +318,7 @@ If settings are still missing, the upgrade tells you and asks before it stops 3.
 #### What the check looks at
 
 Check at any time, also before an upgrade or after adding an app: `./install.sh check-keycloak`. It signs in only as OL-Hub's own client and
-changes nothing. If Keycloak does not let that client see a setting, it says "could not check" and where to look yourself. It looks at:
+changes nothing. If Keycloak does not let that client see a setting, it says "could not check" and where to look yourself. With `KEYCLOAK_URL`, the installer sends secrets only when this computer trusts the certificate there. For a private CA, set `KEYCLOAK_CA=<file.pem>` in `install.conf`. It looks at:
 
 | Setting | Why |
 |---|---|
@@ -405,7 +405,7 @@ manifests. `HELM_TIMEOUT=30m ./install.sh install` for slow nodes (default 15m p
 | `HUB_ADMIN_EMAIL` | `admin@openlegacy.com`: email of the Keycloak admin user `ol-hub` (set again on every `sync-keycloak`; empty = none) |
 | `EXTRA_REDIRECT_URIS` | none |
 | `DB_HOST` … `DB_PASSWORD`, `DB_SSL`, `DB_SSL_CA_FILE` | the PostgreSQL in the namespace; see [Your own PostgreSQL](#your-own-postgresql) |
-| `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_INTERNAL_URL` | the Keycloak in the namespace; see [Your own Keycloak](#your-own-keycloak) |
+| `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_INTERNAL_URL`, `KEYCLOAK_CA` | the Keycloak in the namespace; see [Your own Keycloak](#your-own-keycloak) |
 | `KEYCLOAK_MANAGE` | `auto`: the installer changes the realm only in a Keycloak it installed itself. After an upgrade from 3.x it only checks. `true`: add missing settings on every run. `false`: never |
 | `UPGRADE_BACKUP` | `true`: back up the database before an upgrade from 3.x |
 | `IMAGE_REGISTRY` | none: your registry with a copy of the images |

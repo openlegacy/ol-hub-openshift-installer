@@ -49,6 +49,9 @@ KEYCLOAK_URL=
 KEYCLOAK_CLIENT_SECRET=
 # Only when pods cannot use KEYCLOAK_URL: the address they use (same form, ends with /auth)
 KEYCLOAK_INTERNAL_URL=
+# The installer checks the certificate of KEYCLOAK_URL, because it sends secrets there. When a private CA signed it and
+# this computer does not trust that CA yet: the file with the CA certificate (PEM), e.g. ./certs/keycloak-ca.pem
+KEYCLOAK_CA=
 
 # --- Upgrade from 3.x --------------------------------------------------------------------------------------------
 # May the installer change the realm? auto = only in a Keycloak it installed itself, so never on an upgrade from 3.x:
