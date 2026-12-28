@@ -106,7 +106,16 @@ releases_json() {
   ! grep -qi forbidden <<<"$e" || die "your user may not read namespace $NAMESPACE. Ask your cluster administrator for the role 'edit' there (README.md > For the cluster administrator)"
   die "cannot read what is installed in $NAMESPACE: ${e:-no answer from the cluster}"
 }
+reverse() { local l i; mapfile -t l; for (( i = ${#l[@]} - 1; i >= 0; i-- )); do printf '%s\n' "${l[i]}"; done; }   # macOS has no tac
 releases() { local j; j=$(releases_json) || exit 1; jq -r '.[].name' <<<"$j"; }
+
+# A release that is not removed stops the command: what comes next (secrets, volumes, the database) must not go while it runs
+helm_remove() {   # helm_remove <release> [timeout] [name shown]
+  local out
+  out=$(spin "removing ${3:-$1}" helm -n "$NAMESPACE" uninstall "$1" --wait --timeout "${2:-5m}") ||
+    die "Helm could not remove ${3:-$1}: $(tail -3 <<<"$out" | tr '\n' ' '). Fix the cause and run the same command again"
+  ok "removed ${3:-$1}"
+}
 
 # Apps already installed in NAMESPACE (Helm releases under the new or the old name) -> stdout, install order
 installed_apps() {

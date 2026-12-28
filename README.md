@@ -231,7 +231,7 @@ licence, the encryption keys, PostgreSQL, and **Keycloak: the realm is not chang
 - **Keep the Helm release `hub-enterprise`.** It still holds the Route, and the bundled PostgreSQL and Keycloak. Do not uninstall it.
 - **Your own files in the library folder** (`/usr/app/lib`, volume `hub-enterprise-lib`: JDBC drivers) are not copied; the
   installer says so when there are any.
-- **Interrupted?** Before the database is updated, the installer starts the 3.x OL-Hub again. After that point, run the same
+- **Interrupted?** (Ctrl+C, a closed terminal, a lost SSH session.) Before the database is updated, the installer starts the 3.x OL-Hub again. After that point, run the same
   command again: it continues.
 
 ### Going back to 3.x
@@ -240,7 +240,8 @@ licence, the encryption keys, PostgreSQL, and **Keycloak: the realm is not chang
 ./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz
 ```
 
-It removes the 4.x OL-Hub and the apps, restores the backup and starts 3.x again. Everything done since the upgrade is lost.
+It stops the 4.x OL-Hub and the apps, restores the backup, removes 4.x and starts 3.x again. Everything done since the upgrade is lost.
+When the backup cannot be loaded, the database stays as it is and 4.x is started again.
 Your own Keycloak, and everything in your own PostgreSQL that is not OL-Hub's, is not touched on the way back either.
 3.x connects to your own PostgreSQL without encryption: when the database accepts only encrypted connections by then, the installer
 says so and stops before it changes anything.

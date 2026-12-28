@@ -273,11 +273,12 @@ legacy_stop_hub() {
 # Projects, generated services and uploads: volume hub-enterprise -> the volume of OL-Integration. The old volume is
 # only read. A pod with both volumes copies them before OL-Integration starts for the first time.
 legacy_copy_files() {
-  local pod=ol-copy-files-$$ size class spec out
-  oc -n "$NAMESPACE" get pvc hub-enterprise >/dev/null 2>&1 || { info "the old OL-Hub has no file volume"; return 0; }
+  local pod=ol-copy-files-$$ size class spec out used
+  out=$(oc -n "$NAMESPACE" get pvc hub-enterprise --ignore-not-found -o name) || die "cannot read the volumes of $NAMESPACE"
+  [[ -n "$out" ]] || { info "the old OL-Hub has no file volume"; return 0; }
   if ! oc -n "$NAMESPACE" get pvc ol-integration-data >/dev/null 2>&1; then
     # the volume the ol-integration release would create, at least as large as the old one; Helm adopts it
-    size=$(oc -n "$NAMESPACE" get pvc hub-enterprise -o json | jq -r '.status.capacity.storage // .spec.resources.requests.storage')
+    size=$(oc -n "$NAMESPACE" get pvc hub-enterprise -o json | jq -r '.status.capacity.storage // .spec.resources.requests.storage') || die "cannot read the file volume of 3.x"
     (( $(quantity_mb "$size") > 10240 )) || size=10Gi
     class=${STORAGE_CLASS:-$(oc -n "$NAMESPACE" get pvc hub-enterprise -o jsonpath='{.spec.storageClassName}')}
     jq -n --arg s "$size" --arg c "$class" --arg ns "$NAMESPACE" '{apiVersion:"v1",kind:"PersistentVolumeClaim",
@@ -286,22 +287,27 @@ legacy_copy_files() {
       spec:({accessModes:["ReadWriteOnce"],resources:{requests:{storage:$s}}} + (if $c=="" then {} else {storageClassName:$c} end))}' \
       | oc -n "$NAMESPACE" create -f - >/dev/null || die "could not create the volume of OL-Integration"
   fi
+  used=$(oc -n "$NAMESPACE" get pvc ol-integration-data -o json | jq -r --arg k "$LEGACY_FILES_USED" '.metadata.annotations[$k] // "false"') || die "cannot read the volume of OL-Integration"
   # shellcheck disable=SC2016
-  spec=$(jq -n --arg n "$pod" --arg img "$IMAGE_POSTGRES" --arg ps "$IMAGE_PULL_SECRET" --arg cpu "$(cpu_limit)" --arg cmd '
+  spec=$(jq -n --arg used "$used" --arg n "$pod" --arg img "$IMAGE_POSTGRES" --arg ps "$IMAGE_PULL_SECRET" --arg cpu "$(cpu_limit)" --arg cmd '
       set -eo pipefail; shopt -s globstar dotglob nullglob
       count() { local n=0 f; for f in "$1"/**; do if [ -f "$f" ] && [ ! -L "$f" ]; then n=$((n+1)); fi; done; echo $n; }
-      # copied completely once (marker beside the folder): never again, the files there are the current ones
-      if [ ! -e /new/.artifacts-from-3x ]; then
+      # Once 4.x has worked with the files (USED, or a file changed after the copy), they are the current ones: never copied
+      # again. Until then 3.x may have run and changed its files after an earlier try, so they are copied anew.
+      m=/new/.artifacts-from-3x; keep=false
+      if [ -e $m ] && { [ "$USED" = true ] || [ -n "$(find /new/artifacts -newer $m -print -quit)" ]; }; then keep=true; fi
+      if [ $keep = false ]; then
+        if [ -e $m ]; then rm -rf /new/artifacts $m; fi
         mkdir -p /new/artifacts
         tar -C /old --exclude=./lost+found -cf - . | tar -C /new/artifacts --no-same-owner -xf -
         o=$(count /old); n=$(count /new/artifacts); [ "$n" -ge "$o" ] || { echo "only $n of $o files copied"; exit 1; }
-        date > /new/.artifacts-from-3x
+        date > $m
       else o=$(count /old); n=$o; fi
       echo "FILES $o $n $(count /lib3x)"' '{
     apiVersion:"v1",kind:"Pod",metadata:{name:$n,labels:{app:"ol-copy-files"}},
     spec:{restartPolicy:"Never",automountServiceAccountToken:false,activeDeadlineSeconds:7200,imagePullSecrets:(if $ps=="" then [] else [{name:$ps}] end),
       securityContext:{runAsNonRoot:true,seccompProfile:{type:"RuntimeDefault"}},
-      containers:[{name:"copy",image:$img,command:["bash","-c",$cmd],
+      containers:[{name:"copy",image:$img,command:["bash","-c",$cmd], env:[{name:"USED",value:$used}],
         securityContext:{allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}},
         resources:{requests:{cpu:"50m",memory:"64Mi"},limits:({memory:"512Mi"} + (if $cpu=="" then {} else {cpu:$cpu} end))},
         volumeMounts:[{name:"old",mountPath:"/old",readOnly:true},{name:"lib",mountPath:"/lib3x",readOnly:true},{name:"new",mountPath:"/new"}]}],
@@ -336,6 +342,13 @@ legacy_adopt_service() {
   fi
 }
 
+# From here on 4.x works with the copied files, and 3.x does not run again: a later try must not copy over them
+LEGACY_FILES_USED=openlegacy.com/files-in-use
+legacy_files_in_use() {
+  local pvc; pvc=$(oc -n "$NAMESPACE" get pvc ol-integration-data --ignore-not-found -o name) || die "cannot read the volumes of $NAMESPACE"
+  [[ -z "$pvc" ]] || oc -n "$NAMESPACE" annotate pvc ol-integration-data "$LEGACY_FILES_USED=true" --overwrite >/dev/null || die "could not mark the volume of OL-Integration"
+}
+
 legacy_mark_done() {
   oc -n "$NAMESPACE" annotate secret ol-hub-secrets "$LEGACY_DONE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite >/dev/null
   LEGACY=done
@@ -348,9 +361,43 @@ legacy_holds() {
   local IFS=,; local s="${x[*]:-the old settings}"; printf '%s' "${s//,/, }"
 }
 
+# Going back to 3.x: 4.x (and the Keycloak of 3.x) must not write while the backup is loaded, and must come back when the
+# loading fails. ROLLBACK_PARTS: "<deployment> <replicas>" of what was stopped; ROLLBACK_DB tells whether the database was replaced.
+ROLLBACK_PARTS=(); ROLLBACK_DB=""; ROLLBACK_APP=ol-rollback-3x
+rollback_db_id() { psql_c "SELECT coalesce(to_regclass('operational.tenant')::oid::text, 'none');" | tail -1; }   # a new number after a restore
+rollback_stop_4x() {   # rollback_stop_4x <release>...
+  local all p kc=""; [[ "$LEGACY_KEYCLOAK" != true ]] || kc=hub-enterprise-keycloak
+  all=$(oc -n "$NAMESPACE" get deploy -o json) || die "cannot read what runs in $NAMESPACE. Nothing was changed"
+  ROLLBACK_DB=$(rollback_db_id) || die "cannot read the database. Nothing was changed"
+  all=$(jq -r --arg kc "$kc" '.items[] | select((.metadata.annotations["meta.helm.sh/release-name"] as $r | $ARGS.positional | index($r)) or .metadata.name == $kc)
+    | "\(.metadata.name) \(.spec.replicas)"' --args "$@" <<<"$all") || die "cannot read what runs in $NAMESPACE. Nothing was changed"
+  [[ -z "$all" ]] || mapfile -t ROLLBACK_PARTS <<<"$all"
+  for p in "${ROLLBACK_PARTS[@]}"; do oc -n "$NAMESPACE" scale deploy "${p% *}" --replicas=0 >/dev/null || die "could not stop ${p% *}"; done
+  for p in "${ROLLBACK_PARTS[@]}"; do
+    oc -n "$NAMESPACE" wait pod -l "app=${p% *}" --field-selector 'status.phase!=Failed,status.phase!=Succeeded' --for=delete --timeout=180s >/dev/null 2>&1 || true
+    all=$(oc -n "$NAMESPACE" get pod -l "app=${p% *}" --field-selector 'status.phase!=Failed,status.phase!=Succeeded' -o name) && [[ -z "$all" ]] ||
+      die "${p% *} did not stop, so the database was not touched"
+  done
+  ok "OL-Hub 4.x is stopped"
+}
+rollback_undo() {      # from on_exit
+  (( ${#ROLLBACK_PARTS[@]} )) || return 0
+  local p now ran=false
+  for p in "${ROLLBACK_PARTS[@]}"; do [[ "${p#* }" == 0 ]] || ran=true; done      # false: an earlier try had stopped 4.x already
+  # an interrupted load may still run in the database: end it, then look
+  now=$(psql_c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '$ROLLBACK_APP'; SELECT pg_sleep(1);" >/dev/null 2>&1; rollback_db_id 2>/dev/null)
+  if [[ -n "$ROLLBACK_DB" && "$now" == "$ROLLBACK_DB" && $ran == true ]]; then
+    for p in "${ROLLBACK_PARTS[@]}"; do oc -n "$NAMESPACE" scale deploy "${p% *}" --replicas="${p#* }" >/dev/null; done
+    printf 'The database was not changed: OL-Hub 4.x is started again.\n' >&2
+  else
+    printf 'OL-Hub 4.x stays stopped: the database may hold the backup already. Run the same command again, it goes on from here.\n' >&2
+  fi
+  ROLLBACK_PARTS=()
+}
+
 # ./install.sh rollback-3x <backup file>: back to the 3.x Hub, as it was when the backup was made
 rollback_3x() {   # rollback_3x <file>
-  local f=$1 r a s schemas rels rev keep
+  local f=$1 r a s schemas rels rev keep ours=()
   gzip -t "$f" 2>/dev/null && gzip -dc "$f" | tail -5 | grep -q 'PostgreSQL database dump complete' || die "$f is not a complete backup made by the upgrade (generated/backup-3x-...sql.gz)"
   mapfile -t schemas < <(gzip -dc "$f" | sed -n 's/^CREATE SCHEMA "\{0,1\}\([a-z0-9_]*\)"\{0,1\};$/\1/p')
   in_list operational "${schemas[@]}" || die "$f does not hold OL-Hub's database"
@@ -368,27 +415,25 @@ rollback_3x() {   # rollback_3x <file>
     [[ "$a" == "$NAMESPACE" ]] || stop_here
   fi
   rels=$(releases) || exit 1
-  for r in $(printf '%s\n' "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | tac) hub; do
-    ! grep -qx -- "$r" <<<"$rels" || { spin "removing $r" helm -n "$NAMESPACE" uninstall "$r" --wait --timeout 5m >/dev/null && ok "removed $r"; }
-  done
-  if [[ "$LEGACY_KEYCLOAK" == true ]]; then
-    oc -n "$NAMESPACE" scale deploy hub-enterprise-keycloak --replicas=0 >/dev/null
-    oc -n "$NAMESPACE" wait pod -l app=hub-enterprise-keycloak --for=delete --timeout=180s >/dev/null 2>&1 || true
-  fi
-  # only the schemas of the backup are replaced; in one transaction, so a failure leaves the database as it is
-  { echo 'BEGIN; SET client_min_messages = warning;'
+  rm -f "$GEN"/.restore.*.sql      # an earlier version of this command left the database there as plain text when it was interrupted
+  for r in $(printf '%s\n' "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | reverse) hub; do ! grep -qx -- "$r" <<<"$rels" || ours+=("$r"); done
+  # 4.x is only stopped until the backup is loaded: when that fails, it is started again
+  rollback_stop_4x "${ours[@]}"
+  # only the schemas of the backup are replaced; in one transaction, so a failure leaves the database as it is.
+  # Piped, never on disk: it is the whole database as plain text. No COMMIT unless the backup was read to its end.
+  # transaction_timeout: pg_dump 17 writes it, PostgreSQL 14-16 does not know it.
+  if ! { printf "SET application_name = '%s';\nBEGIN; SET client_min_messages = warning; SET lock_timeout = '2min';\n" "$ROLLBACK_APP"
     for s in "${schemas[@]}"; do printf 'DROP SCHEMA IF EXISTS "%s" CASCADE;\n' "$s"; done
     # schema public itself is not in a backup, the tables in it are
-    gzip -dc "$f" | sed -n -e 's/^CREATE TABLE public\.\([^ ]*\) (.*/DROP TABLE IF EXISTS public.\1 CASCADE;/p' \
-      -e 's/^CREATE SEQUENCE public\.\([^ ;]*\).*/DROP SEQUENCE IF EXISTS public.\1 CASCADE;/p'
-    gzip -dc "$f"
-    printf '\nCOMMIT;\n'; } > "$GEN/.restore.$$.sql"
-  if ! psql_stdin -q < "$GEN/.restore.$$.sql" >/dev/null 2> >(grep -m 3 -E 'ERROR|FATAL|psql:' >&2); then
-    : > "$GEN/.restore.$$.sql"
-    die "the backup could not be loaded; the database is unchanged. Fix the cause and run the same command again"
+    gzip -dc "$f" | LC_ALL=C sed -n -e 's/^CREATE TABLE public\.\([^ ]*\) (.*/DROP TABLE IF EXISTS public.\1 CASCADE;/p' \
+      -e 's/^CREATE SEQUENCE public\.\([^ ;]*\).*/DROP SEQUENCE IF EXISTS public.\1 CASCADE;/p' &&
+    gzip -dc "$f" | LC_ALL=C sed '1,/^SELECT pg_catalog.set_config/{/^SET transaction_timeout = /d;}' &&
+    printf '\nCOMMIT;\n'; } | psql_stdin -q >/dev/null 2> >(grep -m 3 -E 'ERROR|FATAL|psql:' >&2); then
+    die "the backup could not be loaded. Fix the cause and run the same command again"      # on_exit starts 4.x again
   fi
-  : > "$GEN/.restore.$$.sql"
+  ROLLBACK_PARTS=()
   ok "database restored"
+  for r in "${ours[@]}"; do helm_remove "$r"; done
   # the files 4.x worked with: the 3.x volume was only read, and a later upgrade copies it again
   oc -n "$NAMESPACE" delete pvc ol-integration-data --ignore-not-found --timeout=120s >/dev/null
   oc -n "$NAMESPACE" annotate secret ol-hub-secrets "$LEGACY_DONE-" >/dev/null 2>&1 || true

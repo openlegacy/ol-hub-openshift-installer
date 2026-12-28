@@ -556,7 +556,7 @@ do_install() {
 
   step "OL-Hub"
   # migration hook first (schemas); apps already Ready stay switched on, new ones in the last step
-  if [[ "$LEGACY" != no && "$DRY_RUN" != true ]]; then legacy_adopt_service; LEGACY_MIGRATING=true; fi
+  if [[ "$LEGACY" != no && "$DRY_RUN" != true ]]; then legacy_files_in_use; legacy_adopt_service; LEGACY_MIGRATING=true; fi
   helm_hub
   if [[ "$DRY_RUN" != true ]]; then
     seed_tenant        # before any app: OL-Integration seeds its admin for every ACTIVE tenant at boot
@@ -685,7 +685,7 @@ do_remove() {
   section "Remove the apps"
   for a in "${CMD_ARGS[@]}"; do
     rel=$(app_release "$a")
-    helm -n "$NAMESPACE" uninstall "$rel" >/dev/null && ok "$(app_name "$a") removed"
+    helm_remove "$rel" 5m "$(app_name "$a")"
     [[ "$PURGE" != true ]] || purge_app "$a"
   done
   if [[ "$CONF_EXISTS" == true ]]; then set_conf APPS "${keep[*]}"; fi
@@ -742,7 +742,7 @@ wait_ready() {   # wait_ready <deployment> <name>
 do_stop() {
   load_installed
   confirm "Stop OL-Hub in $NAMESPACE? Nobody can use it until you start it again. The data is kept." || stop_here
-  local c all; mapfile -t all < <(components | tac)
+  local c all; mapfile -t all < <(components | reverse)
   for c in "${all[@]}"; do
     oc -n "$NAMESPACE" scale deploy "$(component_object "$c")" --replicas=0 >/dev/null && ok "$(app_name "$c") stopped"
   done
@@ -939,7 +939,7 @@ do_uninstall() {
   local r rels ours=() a
   rels=$(releases) || exit 1
   # only the releases of this installer: other Helm releases in the namespace are not touched
-  for r in $(printf '%s\n' "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | tac) hub keycloak postgres; do ! grep -qx -- "$r" <<<"$rels" || ours+=("$r"); done
+  for r in $(printf '%s\n' "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | reverse) hub keycloak postgres; do ! grep -qx -- "$r" <<<"$rels" || ours+=("$r"); done
   (( ${#ours[@]} )) || [[ "$PURGE" == true ]] || { info "Nothing of OL-Hub is installed in $NAMESPACE"; return 0; }
   section "Uninstall"
   info "Namespace:  $NAMESPACE on $(oc whoami --show-server)"
@@ -961,7 +961,7 @@ do_uninstall() {
     # the next install takes the Service and the data of 3.x over again
     [[ "$LEGACY" == no ]] || oc -n "$NAMESPACE" annotate secret ol-hub-secrets "$LEGACY_DONE-" >/dev/null 2>&1 || true
   fi
-  for r in "${ours[@]}"; do spin "removing $r" helm -n "$NAMESPACE" uninstall "$r" --wait --timeout 5m >/dev/null && ok "removed $r"; done
+  for r in "${ours[@]}"; do helm_remove "$r"; done
   oc -n "$NAMESPACE" delete networkpolicy ol-hub-internal ol-hub-from-router --ignore-not-found >/dev/null 2>&1 || true
   if [[ "$PURGE" == true ]]; then
     oc -n "$NAMESPACE" delete configmap "$DB_CA_CONFIGMAP" --ignore-not-found >/dev/null 2>&1 || true
@@ -976,11 +976,12 @@ do_uninstall() {
 LEGACY_MIGRATING=false; LICENSE_PENDING=false
 on_exit() {
   local rc=$? j
-  trap - EXIT; set +e
+  trap - EXIT; trap '' HUP TERM PIPE; set +e      # what follows must finish, also when nobody reads its output
   tty_restore
   for j in $(jobs -p); do kill "$j" 2>/dev/null; done   # helm marks its release as failed, so a re-run can go on
   wait 2>/dev/null
   if [[ -n "${NAMESPACE:-}" ]]; then
+    rollback_undo
     psql_pod_down
     [[ "${CHECKED_IMAGES:-false}" != true ]] || oc -n "$NAMESPACE" delete pod "ol-check-images-$$" --wait=false --ignore-not-found >/dev/null 2>&1
   fi
@@ -988,6 +989,7 @@ on_exit() {
   case $CMD in install|add|remove|activate-license|create-tenant) ;; *) exit $rc ;; esac
   (( STEP > 0 )) || exit $rc     # nothing was started yet: the message above says it all
   if (( rc == 130 )); then printf '\n%sStopped (Ctrl+C).%s\n' "$C_YELLOW" "$C_RESET" >&2
+  elif (( rc == 129 || rc == 143 )); then printf '\n%sStopped from outside (terminal closed, or ended by a signal).%s\n' "$C_YELLOW" "$C_RESET" >&2
   else printf '\n%sStep %s of %s stopped with an error.%s\n' "$C_RED" "$STEP" "$STEPS" "$C_RESET" >&2; fi
   if [[ "$LEGACY" == pending && "$DRY_RUN" != true ]]; then
     if [[ "$LEGACY_MIGRATING" == false && "$LEGACY_STOPPED" == true ]]; then
@@ -1005,7 +1007,7 @@ if [[ -z "$CMD" ]]; then if interactive && [[ "$DRY_RUN" != true ]]; then CMD=me
 case $CMD in help) show_help; exit 0 ;; menu) keys_quiet; trap tty_restore EXIT; do_menu; exit 0 ;; esac
 keys_quiet
 trap on_exit EXIT
-trap 'exit 130' INT
+trap 'exit 130' INT; trap 'exit 129' HUP; trap 'exit 143' TERM      # a closed terminal or SSH session is a HUP
 case $CMD in
   install)          do_install ;;
   add)              do_add ;;

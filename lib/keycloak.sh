@@ -277,21 +277,24 @@ keycloak_sync() {
   local tmp; tmp=$(mktemp -d); chmod 700 "$tmp"
 
   # 1. user profile
-  kc_exec '$K get users/profile -r ol-hub' > "$tmp/profile.json"
+  # || die everywhere: this function runs where "set -e" does not work (spin ... || exit)
+  kc_exec '$K get users/profile -r ol-hub' > "$tmp/profile.json" || die "could not read the user profile of realm ol-hub"
   if [[ "$(jq -r '.unmanagedAttributePolicy // ""' "$tmp/profile.json")" != ENABLED ]]; then
-    jq '.unmanagedAttributePolicy="ENABLED"' "$tmp/profile.json" | kc_exec '$K update users/profile -r ol-hub -f -' >/dev/null
+    jq '.unmanagedAttributePolicy="ENABLED"' "$tmp/profile.json" | kc_exec '$K update users/profile -r ol-hub -f -' >/dev/null \
+      || die "could not change the user profile of realm ol-hub (unmanaged attributes), without which users lose their tenant"
     ok "user profile: unmanaged attributes enabled"
   fi
 
   # 2. hub-spa redirect URIs / web origins (union - URIs added by hand are kept)
-  kc_exec '$K get clients -r ol-hub -q clientId=hub-spa' > "$tmp/clients.json"
+  kc_exec '$K get clients -r ol-hub -q clientId=hub-spa' > "$tmp/clients.json" || die "could not read client hub-spa of realm ol-hub"
   local cid; cid=$(jq -r '.[0].id // empty' "$tmp/clients.json")
   [[ -n "$cid" ]] || die "client hub-spa not found in realm ol-hub"
   required_redirects > "$tmp/req.txt"
   jq --rawfile req "$tmp/req.txt" '.[0]
       | .redirectUris = ((.redirectUris // []) + ($req|split("\n")|map(select(length>0))) | map(select(test("__|\\$\\{")|not)) | unique)
-      | .webOrigins = ((.webOrigins // []) + ["+"] | unique)' "$tmp/clients.json" > "$tmp/hub-spa.json"
-  kc_exec "\$K update clients/$cid -r ol-hub -f -" < "$tmp/hub-spa.json" >/dev/null
+      | .webOrigins = ((.webOrigins // []) + ["+"] | unique)' "$tmp/clients.json" > "$tmp/hub-spa.json" || die "could not prepare client hub-spa"
+  kc_exec "\$K update clients/$cid -r ol-hub -f -" < "$tmp/hub-spa.json" >/dev/null \
+      || die "could not add the sign-in addresses to client hub-spa, without which nobody can sign in at them"
   ok "hub-spa accepts sign-in from $(jq -r '.redirectUris|length' "$tmp/hub-spa.json") address(es)"
 
   # 2b. hub-client: the scope the Admin REST API requires
@@ -302,6 +305,7 @@ keycloak_sync() {
   #    Created by partial import - the only admin API that keeps a given id. Password: secret ol-hub-admin-user.
   local pw
   if [[ -z "${TENANT_PREF:-}" ]]; then TENANT_PREF=${CONF_TENANT_ID:-$DEFAULT_TENANT_ID}; fi
+  psql_c "SELECT 1;" >/dev/null || die "cannot read the database, so the tenant of user '$HUB_ADMIN_USER' is not known"
   read_tenant
   local attrs='{}'
   if [[ -n "$TENANT_ID" ]]; then
@@ -318,8 +322,9 @@ keycloak_sync() {
     kc_exec "\$K get users/$HUB_ADMIN_ID -r ol-hub" > "$tmp/u.json" 2>/dev/null \
       || die "could not create user '$HUB_ADMIN_USER' with id $HUB_ADMIN_ID (another user named '$HUB_ADMIN_USER'? delete it in the Keycloak console)"
     ensure_secret ol-hub-admin-user username="$HUB_ADMIN_USER" password=@alnum:20 >/dev/null
-    pw=$(secret_value ol-hub-admin-user password)
-    printf '%s\n' "$pw" | kc_exec "read -r PW; \$K set-password -r ol-hub --userid $HUB_ADMIN_ID --new-password \"\$PW\"" >/dev/null
+    pw=$(secret_value ol-hub-admin-user password); [[ -n "$pw" ]] || die "user '$HUB_ADMIN_USER' was created, but secret ol-hub-admin-user has no password: ./install.sh reset-password"
+    printf '%s\n' "$pw" | kc_exec "read -r PW; \$K set-password -r ol-hub --userid $HUB_ADMIN_ID --new-password \"\$PW\"" >/dev/null \
+      || die "user '$HUB_ADMIN_USER' was created, but its password could not be set: ./install.sh reset-password"
     ok "user '$HUB_ADMIN_USER'${HUB_ADMIN_EMAIL:+ <$HUB_ADMIN_EMAIL>} ($HUB_ADMIN_ID) created${TENANT_ID:+, tenant $TENANT_ID}"
   else
     # a realm taken over from 3.x keeps the e-mail its admin has
@@ -362,7 +367,7 @@ END \$\$;" >/dev/null || die "could not write the admin role of user '$HUB_ADMIN
 # to realms imported before. (Ported from ol-hub ops/openshift-installer, HUB-139.)
 hub_client_admin_api_scope() {
   local hcid sid
-  hcid=$(kc_exec '$K get clients -r ol-hub -q clientId=hub-client --fields id' | jq -r '.[0].id // empty')
+  hcid=$(kc_exec '$K get clients -r ol-hub -q clientId=hub-client --fields id' | jq -r '.[0].id // empty') || die "could not read client hub-client of realm ol-hub"
   [[ -n "$hcid" ]] || die "client hub-client not found in realm ol-hub"
   sid=$(kc_exec '$K get client-scopes -r ol-hub --fields id,name' | jq -r '.[] | select(.name=="kc-admin-api") | .id' | head -1)
   if [[ -z "$sid" ]]; then

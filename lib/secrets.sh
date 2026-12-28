@@ -49,9 +49,14 @@ ensure_secret() {
   rm -rf "$tmp"
 }
 
+# Nothing when the secret or the key is not there; a secret that cannot be read is an error (kubectl says why), never an empty value
 secret_value() {
+  local v
   if snapped; then jq -r --arg n "$1" --arg k "$2" '.[$n].data[$k] // empty' <<<"$SNAP_SECRETS" | base64 -d 2>/dev/null || true
-  else oc -n "$NAMESPACE" get secret "$1" -o jsonpath="{.data.$2}" 2>/dev/null | base64 -d 2>/dev/null || true; fi
+  else
+    v=$(oc -n "$NAMESPACE" get secret "$1" --ignore-not-found -o jsonpath="{.data.$2}") || return 1
+    base64 -d <<<"$v" 2>/dev/null || true
+  fi
 }
 
 # secret_add_missing <name> <file with a JSON object key -> base64 value>: adds the keys that are not there yet
