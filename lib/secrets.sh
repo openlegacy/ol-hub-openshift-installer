@@ -232,3 +232,23 @@ ensure_coreiq_app_key() {
     done
   fi
 }
+
+# remove ol-coreiq: the Hub stops accepting CoreIQ's key. Only the coreiq entry leaves OL_RBAC_APP_KEYS; every other
+# one (ol-integration, an operator's own) stays as it is. OL_COREIQ_RBAC_APP_KEY is kept: adding CoreIQ again binds it.
+drop_coreiq_app_key() {
+  local keys entry name rest="" found=false tmp entries=()
+  keys=$(secret_value ol-hub-secrets OL_RBAC_APP_KEYS) || die "Cannot read secret/ol-hub-secrets - nothing was changed"
+  IFS=, read -r -a entries <<<"$keys"
+  for entry in "${entries[@]}"; do
+    name=${entry%%=*}
+    if [[ "${name//[[:space:]]/}" == coreiq ]]; then found=true; else rest+="${rest:+,}$entry"; fi
+  done
+  [[ "$found" == true ]] || return 0
+  tmp=$(mktemp -d); chmod 700 "$tmp"
+  printf '%s' "$rest" > "$tmp/v"
+  # nothing left: the key itself goes (null), because ensure_secret fills in only a key that is missing
+  jq -n --rawfile v "$tmp/v" '{data:{OL_RBAC_APP_KEYS:(if $v == "" then null else ($v|@base64) end)}}' > "$tmp/p.json"
+  oc -n "$NAMESPACE" patch secret ol-hub-secrets --type=merge --patch-file "$tmp/p.json" >/dev/null
+  rm -rf "$tmp"
+  ok "secret/ol-hub-secrets: OL_RBAC_APP_KEYS no longer binds coreiq"
+}

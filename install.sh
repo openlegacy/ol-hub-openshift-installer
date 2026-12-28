@@ -416,6 +416,9 @@ hub_switch() {   # only when an app is switched on or off, or the image differs
   helm_hub --set migration.enabled=false
 }
 
+# What OL-Hub's pods are started from (no secret values in it: they are references)
+hub_pod_template() { oc -n "$NAMESPACE" get deploy ol-hub -o json | jq -cS .spec.template; }
+
 install_app() {
   local a=$1 img rel; img=$(app_image "$a")
   [[ -n "$img" ]] || die "$(image_var "$a") is not set (images.conf / install.conf)"
@@ -680,8 +683,19 @@ do_remove() {
   SELECTED_APPS=("${keep[@]}")
   write_global_values
   section "Take the apps out of OL-Hub"
+  local hub_before=""
+  if [[ "$DRY_RUN" != true ]] && in_list ol-coreiq "${CMD_ARGS[@]}"; then
+    hub_before=$(hub_pod_template)
+    drop_coreiq_app_key   # before the switch: the OL-Hub pods it starts read the shorter list
+  fi
   hub_switch
   [[ "$DRY_RUN" != true ]] || return 0
+  # OL-Hub reads the list only at start, and the switch starts no new pod when CoreIQ was already off in OL-Hub
+  if [[ "$hub_before" == *OL_RBAC_APP_KEYS* && "$(hub_pod_template)" == "$hub_before" ]]; then
+    oc -n "$NAMESPACE" rollout restart deploy/ol-hub >/dev/null
+    oc -n "$NAMESPACE" rollout status deploy/ol-hub --timeout="$HELM_TIMEOUT" >/dev/null || die "OL-Hub did not come back after its restart"
+    ok "restarted deploy/ol-hub"
+  fi
   section "Remove the apps"
   for a in "${CMD_ARGS[@]}"; do
     rel=$(app_release "$a")
