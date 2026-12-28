@@ -619,6 +619,19 @@ finish_offers() {
   if yes_no "  Open OL-Hub in your browser now?" y; then open_url "https://$HUB_HOST"; fi
 }
 
+# CoreIQ asks OL-Hub for grants or runs standalone, and on OL-Hub 4.0.4 and 4.0.5 that depends on OL-Integration
+# (coreiq_rbac): adding or removing OL-Integration re-renders a CoreIQ that is installed already.
+coreiq_follow_integration() {
+  local now want
+  in_list ol-coreiq "${SELECTED_APPS[@]:-}" && in_list ol-coreiq "${INSTALLED_APPS[@]:-}" || return 0
+  want=$(coreiq_rbac)
+  now=$(helm -n "$NAMESPACE" get values "$(app_release ol-coreiq)" -o json | jq -r '.global.coreiqRbac // "legacy"') || die "Cannot read the settings CoreIQ runs with"
+  [[ "$now" != "$want" ]] || return 0
+  if [[ "$want" == hub ]]; then info "CoreIQ now asks OL-Hub for roles and grants: its admin area also needs the coreiq:admin role"
+  else warn "CoreIQ runs standalone from now on: grants made in OL-Hub no longer limit who can use its catalogs"; fi
+  install_app ol-coreiq
+}
+
 # Add apps to an existing install: secrets, the apps (+ dependencies), redirect URIs, Hub switches.
 # Postgres / Keycloak / the Hub are not reinstalled.
 do_add() {
@@ -649,6 +662,7 @@ do_add() {
   for a in "${new[@]}"; do install_app "$a"; done
   step "Show the apps in OL-Hub"
   hub_switch
+  if in_list ol-integration "${new[@]}"; then coreiq_follow_integration; fi   # after the switch: OL-Hub answers it only now
   [[ "$DRY_RUN" != true ]] || return 0
   if [[ "$CONF_EXISTS" == true ]]; then set_conf APPS "${SELECTED_APPS[*]}"; fi
   psql_pod_down
@@ -683,6 +697,8 @@ do_remove() {
   SELECTED_APPS=("${keep[@]}")
   write_global_values
   section "Take the apps out of OL-Hub"
+  # before the switch: OL-Hub stops answering CoreIQ with it
+  if in_list ol-integration "${CMD_ARGS[@]}"; then coreiq_follow_integration; fi
   local hub_before=""
   if [[ "$DRY_RUN" != true ]] && in_list ol-coreiq "${CMD_ARGS[@]}"; then
     hub_before=$(hub_pod_template)
