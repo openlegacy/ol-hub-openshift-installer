@@ -395,9 +395,23 @@ rollback_undo() {      # from on_exit
   ROLLBACK_PARTS=()
 }
 
+# Only the schemas of the backup are replaced; in one transaction, so a failure leaves the database as it is.
+# Piped, never on disk: it is the whole database as plain text. No COMMIT unless the backup was read to its end.
+# transaction_timeout: pg_dump 17 writes it, PostgreSQL 14-16 does not know it.
+rollback_sql() {   # rollback_sql <file> <schema>...
+  local f=$1 s; shift
+  printf "SET application_name = '%s';\nBEGIN; SET client_min_messages = warning; SET lock_timeout = '2min';\n" "$ROLLBACK_APP"
+  for s in "$@"; do printf 'DROP SCHEMA IF EXISTS "%s" CASCADE;\n' "$s"; done
+  # schema public itself is not in a backup, the tables in it are
+  gzip -dc "$f" | LC_ALL=C sed -n -e 's/^CREATE TABLE public\.\([^ ]*\) (.*/DROP TABLE IF EXISTS public.\1 CASCADE;/p' \
+    -e 's/^CREATE SEQUENCE public\.\([^ ;]*\).*/DROP SEQUENCE IF EXISTS public.\1 CASCADE;/p' &&
+  gzip -dc "$f" | LC_ALL=C sed '1,/^SELECT pg_catalog.set_config/{/^SET transaction_timeout = /d;}' &&
+  printf '\nCOMMIT;\n'
+}
+
 # ./install.sh rollback-3x <backup file>: back to the 3.x Hub, as it was when the backup was made
 rollback_3x() {   # rollback_3x <file>
-  local f=$1 r a s schemas rels rev keep ours=()
+  local f=$1 r a schemas rels rev keep ours=()
   gzip -t "$f" 2>/dev/null && gzip -dc "$f" | tail -5 | grep -q 'PostgreSQL database dump complete' || die "$f is not a complete backup made by the upgrade (generated/backup-3x-...sql.gz)"
   mapfile -t schemas < <(gzip -dc "$f" | sed -n 's/^CREATE SCHEMA "\{0,1\}\([a-z0-9_]*\)"\{0,1\};$/\1/p')
   in_list operational "${schemas[@]}" || die "$f does not hold OL-Hub's database"
@@ -419,16 +433,7 @@ rollback_3x() {   # rollback_3x <file>
   for r in $(printf '%s\n' "${APP_ORDER[@]}" "${APP_ALIAS[@]}" | reverse) hub; do ! grep -qx -- "$r" <<<"$rels" || ours+=("$r"); done
   # 4.x is only stopped until the backup is loaded: when that fails, it is started again
   rollback_stop_4x "${ours[@]}"
-  # only the schemas of the backup are replaced; in one transaction, so a failure leaves the database as it is.
-  # Piped, never on disk: it is the whole database as plain text. No COMMIT unless the backup was read to its end.
-  # transaction_timeout: pg_dump 17 writes it, PostgreSQL 14-16 does not know it.
-  if ! { printf "SET application_name = '%s';\nBEGIN; SET client_min_messages = warning; SET lock_timeout = '2min';\n" "$ROLLBACK_APP"
-    for s in "${schemas[@]}"; do printf 'DROP SCHEMA IF EXISTS "%s" CASCADE;\n' "$s"; done
-    # schema public itself is not in a backup, the tables in it are
-    gzip -dc "$f" | LC_ALL=C sed -n -e 's/^CREATE TABLE public\.\([^ ]*\) (.*/DROP TABLE IF EXISTS public.\1 CASCADE;/p' \
-      -e 's/^CREATE SEQUENCE public\.\([^ ;]*\).*/DROP SEQUENCE IF EXISTS public.\1 CASCADE;/p' &&
-    gzip -dc "$f" | LC_ALL=C sed '1,/^SELECT pg_catalog.set_config/{/^SET transaction_timeout = /d;}' &&
-    printf '\nCOMMIT;\n'; } | psql_stdin -q >/dev/null 2> >(grep -m 3 -E 'ERROR|FATAL|psql:' >&2); then
+  if ! rollback_sql "$f" "${schemas[@]}" | psql_stdin -q >/dev/null 2> >(grep -m 3 -E 'ERROR|FATAL|psql:' >&2); then
     die "the backup could not be loaded. Fix the cause and run the same command again"      # on_exit starts 4.x again
   fi
   ROLLBACK_PARTS=()

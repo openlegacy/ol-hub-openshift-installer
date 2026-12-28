@@ -110,11 +110,15 @@ redirect_accepted() {   # redirect_accepted <uri> -> 0 yes
 
 KC_MISSING=()   # what the realm lacks, "<what>|<how to fix>"
 kc_missing() { KC_MISSING+=("$1|$2"); warn "missing: $1"; info "     fix: $2"; }
+# Keycloak did not let us look: neither there nor missing
+kc_unchecked() {   # kc_unchecked <HTTP code> <what> <where to look>
+  KC_UNCHECKED=$((KC_UNCHECKED + 1)); warn "could not check ($([[ "$1" == 200 ]] && echo "Keycloak does not show it to hub-client" || echo "HTTP $1")): $2"; info "     look there yourself: $3"
+}
 
 # The realm as the Hub and the apps need it. Writes nothing. 1 = the Hub cannot work with it at all.
 keycloak_check() {
   local tmp code uri n=0
-  KC_MISSING=()
+  KC_MISSING=(); KC_UNCHECKED=0
   if ! realm_answers; then
     if [[ "$LEGACY" == no ]]; then kc_missing "realm ol-hub does not answer at $KC_PUBLIC/realms/ol-hub" "import the realm file: ./install.sh keycloak-realm writes it"
     else       # the realm is there since 3.x: a second import would be wrong
@@ -146,25 +150,34 @@ keycloak_check() {
   done < <(required_redirects)
   (( n == 0 )) || ok "client hub-spa: $n address(es) accepted for sign-in"
   if [[ "$code" == 200 ]]; then
-    if [[ "$(kc_api users/profile "$tmp/profile")" == 200 ]] \
-       && ! jq -e '.unmanagedAttributePolicy == "ENABLED" or any(.attributes[]?; .name == "ol-tenantId")' "$tmp/profile" >/dev/null 2>&1; then
+    code=$(kc_api users/profile "$tmp/profile")
+    if [[ "$code" != 200 ]]; then
+      kc_unchecked "$code" "whether the realm keeps the user attributes ol-tenantId, ol-company and ol-fullname" \
+        "Realm settings > General > Unmanaged attributes: Enabled"
+    elif ! jq -e '.unmanagedAttributePolicy == "ENABLED" or any(.attributes[]?; .name == "ol-tenantId")' "$tmp/profile" >/dev/null 2>&1; then
       kc_missing "the realm drops the user attributes ol-tenantId, ol-company and ol-fullname" \
         "Realm settings > General > Unmanaged attributes: Enabled"
     fi
-    if [[ "$(kc_api "clients?clientId=hub-spa" "$tmp/spa")" == 200 ]] && jq -e length "$tmp/spa" >/dev/null 2>&1 \
-       && ! jq -e 'any(.[0].protocolMappers[]?; .config["user.attribute"] == "ol-tenantId")' "$tmp/spa" >/dev/null 2>&1; then
+    code=$(kc_api "clients?clientId=hub-spa" "$tmp/spa")
+    if [[ "$code" != 200 ]] || ! jq -e 'length > 0' "$tmp/spa" >/dev/null 2>&1; then     # 200 without it: hub-client may not see it
+      kc_unchecked "$code" "whether client hub-spa puts the tenant into the token" \
+        "Clients > hub-spa > Client scopes > hub-spa-dedicated: a User Attribute mapper for ol-tenantId"
+    elif ! jq -e 'any(.[0].protocolMappers[]?; .config["user.attribute"] == "ol-tenantId")' "$tmp/spa" >/dev/null 2>&1; then
       kc_missing "client hub-spa does not put the tenant into the token" \
         "Clients > hub-spa > Client scopes > hub-spa-dedicated: add User Attribute mappers as in the realm file (./install.sh keycloak-realm)"
     fi
-    case $(kc_api "users/$HUB_ADMIN_ID" "$tmp/admin") in
+    code=$(kc_api "users/$HUB_ADMIN_ID" "$tmp/admin")
+    case $code in
       200) if [[ -n "$(jq -r '.attributes["ol-tenantId"][0] // empty' "$tmp/admin")" ]]; then ok "administrator '$(jq -r .username "$tmp/admin")' is there and linked to a tenant"
            else kc_missing "administrator '$(jq -r .username "$tmp/admin")' has no tenant" "Users > $(jq -r .username "$tmp/admin") > Attributes: ol-tenantId = $(tenant_id_target)"; fi ;;
       404) kc_missing "the built-in administrator (user id $HUB_ADMIN_ID) is not in the realm" \
              "Realm settings > Action > Partial import: the realm file of ./install.sh keycloak-realm, only its user $HUB_ADMIN_USER" ;;
+      *)   kc_unchecked "$code" "whether the built-in administrator is linked to a tenant" "Users > $HUB_ADMIN_USER > Attributes: ol-tenantId" ;;
     esac
   fi
   rm -rf "$tmp"; KC_TOK=""
-  if (( ${#KC_MISSING[@]} == 0 )); then ok "Keycloak has everything OL-Hub needs"
+  if (( ${#KC_MISSING[@]} + KC_UNCHECKED == 0 )); then ok "Keycloak has everything OL-Hub needs"
+  elif (( ${#KC_MISSING[@]} == 0 )); then info "Nothing is missing in what could be checked. $KC_UNCHECKED setting(s) could not be checked, see above"
   else info "Nothing was changed in Keycloak. ${#KC_MISSING[@]} setting(s) to look at, see above; check again: ./install.sh check-keycloak"; fi
   return 0
 }

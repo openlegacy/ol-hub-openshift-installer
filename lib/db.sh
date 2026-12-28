@@ -47,16 +47,17 @@ psql_pod_down() {
   rm -f "$(psql_pod_flag)"
 }
 
+# cat: psql ends at the first error, and exec would wait for ever for someone to read the rest
 psql_stdin() {   # psql_stdin [extra psql args] < file.sql
   if [[ "$BUNDLED_DB" == true ]]; then
     # shellcheck disable=SC2016
     oc -n "$NAMESPACE" exec -i deploy/hub-enterprise-postgres -- \
-      sh -c 'db=$1; shift; PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$POSTGRES_USER" -d "$db" -At "$@"' psql "$DB_NAME" "$@"
+      sh -c 'db=$1; shift; PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$POSTGRES_USER" -d "$db" -At "$@"; r=$?; cat >/dev/null; exit $r' psql "$DB_NAME" "$@"
   else
     psql_pod_up || die "cannot reach the external database: no helper pod"
     # shellcheck disable=SC2016
     oc -n "$NAMESPACE" exec -i "$PSQL_POD" -- \
-      sh -c 'PGPASSWORD="$OL_DB_PASSWORD" PGCONNECT_TIMEOUT=15 psql -v ON_ERROR_STOP=1 -h "$OL_DB_HOST" -p "$OL_DB_PORT" -U "$OL_DB_USER" -d "$OL_DB_NAME" -At "$@"' psql "$@"
+      sh -c 'PGPASSWORD="$OL_DB_PASSWORD" PGCONNECT_TIMEOUT=15 psql -v ON_ERROR_STOP=1 -h "$OL_DB_HOST" -p "$OL_DB_PORT" -U "$OL_DB_USER" -d "$OL_DB_NAME" -At "$@"; r=$?; cat >/dev/null; exit $r' psql "$@"
   fi
 }
 

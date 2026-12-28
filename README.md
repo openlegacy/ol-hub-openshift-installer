@@ -318,7 +318,7 @@ If settings are still missing, the upgrade tells you and asks before it stops 3.
 #### What the check looks at
 
 Check at any time, also before an upgrade or after adding an app: `./install.sh check-keycloak`. It signs in only as OL-Hub's own client and
-changes nothing. It looks at:
+changes nothing. If Keycloak does not let that client see a setting, it says "could not check" and where to look yourself. It looks at:
 
 | Setting | Why |
 |---|---|
