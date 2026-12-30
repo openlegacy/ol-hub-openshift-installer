@@ -269,7 +269,95 @@ check_cluster_rules() {
     die "the quota of namespace $NAMESPACE is too small. Ask your cluster administrator to raise it, or select fewer apps.$note Nothing was installed"
   fi
   rm -rf "$dir"
-  ok "the cluster accepts everything that will be installed (checked with a dry run)"
+  ok "the rules and quotas of the namespace accept everything that will be installed (checked with a dry run)"
+}
+
+# --- Room on the nodes ------------------------------------------------------------------------------------------------
+# A dry run and a quota say nothing about the nodes, and a normal user may not look at them. So the scheduler is asked: one
+# small pod for each new part, with the CPU and memory that part reserves. What counts is whether it gets a node; then the pods
+# are deleted. Used before an upgrade stops the 3.x OL-Hub: its place is counted, because it is free by then.
+room_pods() { oc -n "$NAMESPACE" get pods -l "openlegacy.com/room-check=$$" -o json 2>/dev/null || printf '{"items":[]}'; }
+room_pods_down() { oc -n "$NAMESPACE" delete pods -l "openlegacy.com/room-check=$$" --wait=false --ignore-not-found >/dev/null 2>&1 || true; }
+room_pods_up() {   # room_pods_up < [{part, image, requests, limits, node}]: node = only there
+  jq -c --arg id "$$" --arg ps "$IMAGE_PULL_SECRET" '{apiVersion:"v1",kind:"List",items:[.[] | {apiVersion:"v1",kind:"Pod",
+      metadata:{name:"ol-check-room-\($id)-\(.part)",labels:{app:"ol-check-room","openlegacy.com/room-check":$id,"app.kubernetes.io/part-of":"ol-hub"},annotations:{"openlegacy.com/part":.part}},
+      spec:({restartPolicy:"Never",automountServiceAccountToken:false,activeDeadlineSeconds:1200,terminationGracePeriodSeconds:0,
+        imagePullSecrets:(if $ps=="" then [] else [{name:$ps}] end),securityContext:{runAsNonRoot:true,seccompProfile:{type:"RuntimeDefault"}},
+        containers:[{name:"room",image:.image,imagePullPolicy:"IfNotPresent",command:["sh","-c","sleep 1200"],
+          securityContext:{allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}},resources:{requests:.requests,limits:.limits}}]}
+        + (if .node then {affinity:{nodeAffinity:{requiredDuringSchedulingIgnoredDuringExecution:{nodeSelectorTerms:[{matchFields:[{key:"metadata.name",operator:"In",values:[.node]}]}]}}}} else {} end))}]}' \
+    | oc -n "$NAMESPACE" create -f - 2>&1 >/dev/null
+}
+room_wait() {   # until the scheduler has answered for every pod -> the parts without a node, one per line. 1 = no answer
+  local i p
+  for (( i = 0; i < 30; i++ )); do
+    p=$(room_pods)
+    if jq -e '(.items | length) > 0 and all(.items[]; .spec.nodeName != null or any(.status.conditions[]?; .type == "PodScheduled" and .reason == "Unschedulable"))' <<<"$p" >/dev/null; then
+      jq -r '.items[] | select(.spec.nodeName == null) | .metadata.annotations["openlegacy.com/part"]' <<<"$p"; return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+check_room() {
+  local dir want old left short i ev why note=""
+  mkdir -p "$GEN"; dir=$(mktemp -d "$GEN/.check.XXXXXX")
+  if render_all "$dir"; then
+    want=$(cat "$dir"/rendered-*.yaml | oc -n "$NAMESPACE" create --dry-run=client --validate=false -o json -f - 2>/dev/null | jq -sc '
+      def cpu: tostring | if endswith("m") then rtrimstr("m")|tonumber else tonumber*1000 end;
+      def mem: tostring | capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n|tonumber) * ({"":1,"Ki":1024,"Mi":1048576,"Gi":1073741824,"k":1e3,"M":1e6,"G":1e9}[.u] // 1);
+      [.[] | if .kind=="List" then .items[] else . end | select(.kind=="Deployment") | .metadata.name as $n | .spec.template.spec.containers as $c
+        | {part:$n, image:$c[0].image, limits:($c[0].resources.limits // {}),
+           cpu:([$c[].resources.requests.cpu // 0 | cpu] | add), mem:([$c[].resources.requests.memory // 0 | mem] | add)}
+        | .requests = {cpu:"\(.cpu)m", memory:"\(.mem|floor)"}]') || want=""
+  fi
+  rm -rf "$dir"
+  # what the 3.x OL-Hub gives back, and where. By its ReplicaSet: the Keycloak of 3.x has the same app label
+  old=$(oc -n "$NAMESPACE" get pods --field-selector=status.phase=Running -o json 2>/dev/null | jq -c '
+      def cpu: tostring | if endswith("m") then rtrimstr("m")|tonumber else tonumber*1000 end;
+      def mem: tostring | capture("^(?<n>[0-9.]+)(?<u>[A-Za-z]*)$") | (.n|tonumber) * ({"":1,"Ki":1024,"Mi":1048576,"Gi":1073741824,"k":1e3,"M":1e6,"G":1e9}[.u] // 1);
+      [.items[] | select(any(.metadata.ownerReferences[]?; .kind == "ReplicaSet" and (.name | test("^hub-enterprise-[a-z0-9]+$")))) | {node:.spec.nodeName,
+        cpu:([.spec.containers[].resources.requests.cpu // 0 | cpu] | add), mem:([.spec.containers[].resources.requests.memory // 0 | mem] | add)}]
+      | first // {node:null,cpu:0,mem:0}') || old='{"node":null,"cpu":0,"mem":0}'
+  if [[ -z "$want" || "$want" == '[]' ]]; then warn "could not check beforehand whether the nodes have room"; return 0; fi
+  if ! why=$(room_pods_up <<<"$want") || ! left=$(room_wait); then
+    why=${why%%$'\n'*}
+    room_pods_down; warn "could not check beforehand whether the nodes have room${why:+: ${why:0:200}}"; return 0; fi
+  if [[ -n "$left" ]]; then      # does the cluster add a node by itself? The autoscaler says so in an event
+    i=$((SECONDS + 25))
+    while (( SECONDS < i )); do
+      ev=$(oc -n "$NAMESPACE" get events -o json 2>/dev/null | jq -r --arg p "ol-check-room-$$-" '[.items[] | select(.involvedObject.name | startswith($p)) | .reason] | if index("TriggeredScaleUp") then "up" elif index("NotTriggerScaleUp") then "no" else "" end' || true)
+      [[ -z "$ev" ]] || break
+      sleep 1
+    done
+    if [[ "$ev" == up ]]; then
+      info "the cluster is adding a node"
+      for (( i = 0; i < 60; i++ )); do left=$(room_wait) || true; [[ -n "$left" ]] || break; sleep 10; done
+    fi
+  fi
+  if [[ -n "$left" ]]; then      # the parts that do not fit now: is the place of the old OL-Hub enough for them?
+    why=$(room_pods | jq -r '[.items[] | select(.spec.nodeName == null) | .status.conditions[]? | select(.type == "PodScheduled") | .message][0] // empty' | cut -c1-300)
+    short=$(jq -c --argjson old "$old" --argjson left "$(jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$left")" '
+      reduce (.[] | select(.part | IN($left[]))) as $p ({cpu:$old.cpu, mem:$old.mem, no:[], all:{cpu:0,mem:0}};
+        .all.cpu += $p.cpu | .all.mem += $p.mem
+        | if $p.cpu <= .cpu and $p.mem <= .mem then .cpu -= $p.cpu | .mem -= $p.mem else .no += [$p] end)' <<<"$want")
+    if [[ "$(jq '.no | length' <<<"$short")" == 0 ]]; then left=""
+    elif [[ "$(jq -r '.node // empty' <<<"$old")" != "" ]]; then
+      # what they need beyond that place must be free on the same node. The parts that got a node keep it meanwhile
+      while IFS= read -r i; do [[ -z "$i" ]] || oc -n "$NAMESPACE" delete pod "ol-check-room-$$-$i" --ignore-not-found >/dev/null 2>&1 || true; done <<<"$left"
+      ev=$(jq -c --argjson old "$old" --argjson want "$want" '[{part:"rest", image:$want[0].image, limits:{}, node:$old.node,
+        requests:{cpu:"\([.all.cpu - $old.cpu, 0] | max)m", memory:"\([.all.mem - $old.mem, 0] | max | floor)"}}
+        | .limits = (if any($want[]; .limits.cpu) then {cpu:([.requests.cpu, "1"] | if (.[0]|rtrimstr("m")|tonumber) > 1000 then .[0] else .[1] end)} else {} end) + {memory:(if (.requests.memory|tonumber) > 1073741824 then .requests.memory else "1Gi" end)}]' <<<"$short")
+      if room_pods_up <<<"$ev" >/dev/null && ev=$(room_wait) && ! grep -qx rest <<<"$ev"; then left=""; fi
+    fi
+  fi
+  room_pods_down
+  if [[ -z "$left" ]]; then ok "the nodes have room for the new pods"; return 0; fi
+  while IFS=$'\t' read -r i ev; do echo "  - no node has room for $(app_name "$i"): it reserves $ev" >&2; done < <(
+    jq -r '.no[] | "\(.part)\t\(.cpu/1000*100|round/100) CPU and \(.mem/1073741824*10|round/10) GB memory"' <<<"$short")
+  [[ -z "$why" ]] || echo "    the cluster says: $why" >&2
+  die "the cluster has too little free CPU or memory for the upgrade, also when the old OL-Hub is stopped. Stop something else, ask your cluster administrator for another node, or select fewer apps (OL Integration is always needed). The old OL-Hub was not touched and keeps running. CHECK_ROOM=false skips this check"
 }
 
 # --- Network policies ------------------------------------------------------------------------------------------------

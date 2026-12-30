@@ -59,6 +59,8 @@ KEYCLOAK_CA=
 KEYCLOAK_MANAGE=auto
 # Back up the database to generated/ before the upgrade (false: you have your own backup)
 UPGRADE_BACKUP=true
+# Ask the cluster, before the 3.x OL-Hub stops, whether its nodes have room for the new pods (false: skip this)
+CHECK_ROOM=true
 
 # --- Optional overrides (leave empty to derive) ------------------------------------------------------------------
 # Cluster apps domain (default: oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}')

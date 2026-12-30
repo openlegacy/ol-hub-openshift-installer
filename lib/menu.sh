@@ -57,21 +57,22 @@ menu_ask_file() {   # menu_ask_file "<question>" "<default>" -> MENU_FILE
 }
 
 do_menu() {
-  local installed running logged_in choice key i line1 line2
+  local installed running half logged_in choice key i line1 line2
   trap 'echo' INT     # Ctrl+C stops what runs (e.g. watching the logs), not the menu
   set_title "OL-Hub on OpenShift"
   tools_present
   while :; do
     load_config
-    installed=false; running=false; LEGACY=no; INSTALLED_APPS=(); line2=""; logged_in=false
+    installed=false; running=false; half=false; LEGACY=no; INSTALLED_APPS=(); line2=""; logged_in=false
     printf '  Looking at the cluster...'
     if oc whoami >/dev/null 2>&1; then
       logged_in=true
       if [[ -n "$NAMESPACE" ]]; then
         snapshot_on
         detect_legacy
-        if [[ "$LEGACY" != pending ]] && exists_deploy ol-hub; then
-          installed=true; finalize_config >/dev/null
+        if exists_deploy ol-hub; then
+          if [[ "$LEGACY" == pending ]]; then half=true; else installed=true; fi
+          finalize_config >/dev/null
           deploy_ready ol-hub && running=true
         fi
       fi
@@ -79,6 +80,7 @@ do_menu() {
     fi
     printf '\r\033[K'
     if [[ "$logged_in" == false ]]; then line1="${C_YELLOW}Not logged in to a cluster.${C_RESET} In this terminal: oc login <cluster>"
+    elif [[ "$half" == true ]]; then line1="${C_YELLOW}The upgrade from 3.x is not finished${C_RESET} (\"Status\" says what is missing)"
     elif [[ "$LEGACY" == pending ]]; then line1="${C_YELLOW}Version 3.x is installed${C_RESET}: \"Upgrade\" brings it to $(image_tag "$IMAGE_HUB")"
     elif [[ "$installed" == false ]]; then line1="Not installed yet."
     elif [[ "$running" == true ]]; then line1="Running: https://$HUB_HOST"
@@ -86,7 +88,12 @@ do_menu() {
     ol_banner "$line1" "$line2"
 
     MENU_KEYS=(); MENU_LABELS=()
-    if [[ "$LEGACY" == pending ]]; then menu_add install "Upgrade to $(image_tag "$IMAGE_HUB") (shows the plan first)"
+    if [[ "$half" == true ]]; then
+      menu_add install  "Continue the upgrade to $(image_tag "$IMAGE_HUB")"
+      menu_add status   "Status - what is running?"
+      menu_add creds    "Passwords and addresses"
+      menu_add logs     "Watch the logs"
+    elif [[ "$LEGACY" == pending ]]; then menu_add install "Upgrade to $(image_tag "$IMAGE_HUB") (shows the plan first)"
     elif [[ "$installed" == false ]]; then
       menu_add install  "Install OL-Hub"
       menu_add images   "List the images (for a cluster without internet)"

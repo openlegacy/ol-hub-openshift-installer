@@ -337,7 +337,7 @@ $('apps').innerHTML=Object.entries(APPS).map(([k,a])=>`<label class="pick"><inpu
 // ---------- the stages of the install
 function stages(c){const {up,db,kc,apps}=c;return up?[
  ['Today','OL-Hub 3.x answers. Nothing has changed yet.',{away:['hub','apps'],w:['p3','k3','d3']}],
- ['Plan and checks',`The installer checks the rights, the quota and the rules of the cluster${db?', your PostgreSQL':''}${kc?', your Keycloak':''}, and fetches the new images. If something is wrong, it stops here and 3.x keeps running.`,{away:['hub','apps'],ok:['kc','pg','reg'],focus:['pc'],w:['p3','k3','d3'],hot:['in','im']}],
+ ['Plan and checks',`The installer checks the rights, the quota and the rules of the cluster${db?', your PostgreSQL':''}${kc?', your Keycloak':''} and the free room on the nodes, and fetches the new images. If something is wrong, it stops here and 3.x keeps running.`,{away:['hub','apps'],ok:['kc','pg','reg'],focus:['pc'],w:['p3','k3','d3'],hot:['in','im']}],
  ['Stop the old OL-Hub','It is scaled to 0, not deleted.',{away:['hub','apps'],off:1,focus:['old'],w:['p3'],cut:['p3']},1],
  ['Back up',`The database goes to <code>generated/backup-3x-${esc(S.ns)}-&lt;date&gt;.sql.gz</code> on your computer, and the file is checked.${db?' Only OL-Hub\'s part: your other schemas are never touched.':''}`,{away:['hub','apps'],off:1,focus:['pg','pc'],hot:['bk']},1],
  ['Copy and update','Projects, generated services and uploads go to the volume of OL Integration. Then OL-Hub\'s tables are updated.',{away:['hub'],off:1,focus:['apps'],hot:['fi']},1],

@@ -349,6 +349,34 @@ legacy_files_in_use() {
   [[ -z "$pvc" ]] || oc -n "$NAMESPACE" annotate pvc ol-integration-data "$LEGACY_FILES_USED=true" --overwrite >/dev/null || die "could not mark the volume of OL-Integration"
 }
 
+# ./install.sh status while there is no 4.x OL-Hub yet
+legacy_status() {
+  local bad=0
+  section "Running (namespace $NAMESPACE)"
+  if deploy_ready hub-enterprise; then printf '  %-16s %sOK%s    %s\n' "ol-hub 3.x" "$C_GREEN" "$C_RESET" "$(legacy_version)"
+  elif [[ "$(deploy_field hub-enterprise replicas)" == 0 ]]; then printf '  %-16s %sstopped%s  %s\n' "ol-hub 3.x" "$C_YELLOW" "$C_RESET" "$(legacy_version)"; bad=1
+  else printf '  %-16s %sFAIL%s  %s\n' "ol-hub 3.x" "$C_RED" "$C_RESET" "$(legacy_version)"; bad=1; fi
+  printf '  OL-Hub:    https://%s\n' "$HUB_HOST"
+  if (( bad )); then warn "OL-Hub does not run, and 4.x is not installed. If an upgrade stopped here: ./install.sh install$NS_OPT continues it"
+  else info "./install.sh install$NS_OPT upgrades it to $(image_tag "$IMAGE_HUB") (it shows the plan first)"; fi
+  return $bad
+}
+
+# An upgrade stopped after the database update began: what runs now, what is missing, how to go on. From on_exit.
+legacy_where_it_stopped() {
+  local a left=() f
+  snapshot_off
+  if exists_deploy ol-hub; then      # it is created only after its database job succeeded
+    if deploy_ready ol-hub; then printf 'OL-Hub %s is running at https://%s. Its database is on 4.x already.\n' "$(image_tag "$(deploy_field ol-hub image)")" "$HUB_HOST"
+    else printf 'OL-Hub %s is installed, but does not run yet. Its database is on 4.x already.\n' "$(image_tag "$(deploy_field ol-hub image)")"; fi
+    for a in "${SELECTED_APPS[@]}"; do deploy_ready "$a" || deploy_ready "$(app_obj "$a")" || left+=("$a"); done
+    (( ${#left[@]} == 0 )) || printf 'Not running yet: %s. What needs it does not work until the upgrade is finished.\n' "$(app_names "${left[*]}")"
+  else printf 'The new OL-Hub is not installed yet. The update of its database was started.\n'; fi
+  f=$(ls -1 "$GEN/backup-3x-$NAMESPACE-"*.sql.gz 2>/dev/null | head -1 || true)
+  printf 'The 3.x OL-Hub is stopped and its data is kept. Fix the cause and run the upgrade again: it continues here.\n'
+  printf 'To go back to 3.x instead: ./install.sh rollback-3x %s%s\n' "${f:+generated/${f##*/}}" "$NS_OPT" | sed 's/rollback-3x  *$/rollback-3x <backup file>/; s/rollback-3x  *-n/rollback-3x <backup file> -n/'
+}
+
 legacy_mark_done() {
   oc -n "$NAMESPACE" annotate secret ol-hub-secrets "$LEGACY_DONE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite >/dev/null
   LEGACY=done

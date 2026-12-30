@@ -198,7 +198,7 @@ load_config() {
   : "${DB_HOST:=}" "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}" "${DB_PASSWORD:=}" "${DB_SSL:=false}" "${DB_SSL_CA_FILE:=}" "${CPU_LIMIT:=}" "${NETWORK_POLICIES:=auto}"
   # Your own Keycloak (lib/keycloak.sh): its address up to and including /auth, and the secret of client hub-client
   : "${KEYCLOAK_URL:=}" "${KEYCLOAK_INTERNAL_URL:=}" "${KEYCLOAK_CLIENT_SECRET:=}" "${KEYCLOAK_CA:=}"
-  : "${KEYCLOAK_MANAGE:=auto}" "${UPGRADE_BACKUP:=true}"
+  : "${KEYCLOAK_MANAGE:=auto}" "${UPGRADE_BACKUP:=true}" "${CHECK_ROOM:=true}"
   : "${IMAGE_PULL_POLICY:=Always}" "${IMAGE_REGISTRY:=}"
   [[ -z "$NAMESPACE_OPT" ]] || NAMESPACE=$NAMESPACE_OPT
   if [[ -n "$IMAGE_REGISTRY" ]]; then   # a mirror of public.ecr.aws, for clusters without internet
@@ -224,6 +224,7 @@ load_config() {
     die "OL_INTEGRATION_RBAC must be auto, legacy (OL-Hub 4.0.3 and earlier) or hub (OL-Hub 4.0.4 and later)"
   in_list "$DB_SSL" true false || die "DB_SSL must be true or false"
   in_list "$UPGRADE_BACKUP" true false || die "UPGRADE_BACKUP must be true or false"
+  in_list "$CHECK_ROOM" true false || die "CHECK_ROOM must be true or false"
   in_list "$KEYCLOAK_MANAGE" auto true false || die "KEYCLOAK_MANAGE must be auto, true or false"
   # add/remove pass their own app list; it wins over APPS from install.conf
   [[ -n "${APPS_OVERRIDE+x}" ]] && APPS=$APPS_OVERRIDE

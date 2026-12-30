@@ -210,7 +210,9 @@ If one of them fails, it says what to correct and stops. The old OL-Hub keeps ru
 
 ### The steps
 
-The checks and the download of the images come first, while the old OL-Hub still works. From step 1 until step 4 OL-Hub does not answer:
+The checks and the download of the images come first, while the old OL-Hub still works. One of them asks the cluster whether its
+nodes have room for the new pods: it creates a small pod for each, with the same reservation, and deletes it again. The place of the
+old OL-Hub is counted. Without room the upgrade stops here and 3.x keeps running (`CHECK_ROOM=false` skips this check). From step 1 until step 4 OL-Hub does not answer:
 about 2 to 5 minutes in our tests with small databases. Plan a window of 15 minutes, plus the time to back up a large database.
 
 | Step | What happens |
@@ -232,7 +234,7 @@ licence, the encryption keys, PostgreSQL, and **Keycloak: the realm is not chang
 - **Your own files in the library folder** (`/usr/app/lib`, volume `hub-enterprise-lib`: JDBC drivers) are not copied; the
   installer says so when there are any.
 - **Interrupted?** (Ctrl+C, a closed terminal, a lost SSH session.) Before the database is updated, the installer starts the 3.x OL-Hub again. After that point, run the same
-  command again: it continues.
+  command again: it continues. `./install.sh status` shows what runs in the meantime.
 
 ### Going back to 3.x
 
@@ -408,6 +410,7 @@ manifests. `HELM_TIMEOUT=30m ./install.sh install` for slow nodes (default 15m p
 | `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_INTERNAL_URL`, `KEYCLOAK_CA` | the Keycloak in the namespace; see [Your own Keycloak](#your-own-keycloak) |
 | `KEYCLOAK_MANAGE` | `auto`: the installer changes the realm only in a Keycloak it installed itself. After an upgrade from 3.x it only checks. `true`: add missing settings on every run. `false`: never |
 | `UPGRADE_BACKUP` | `true`: back up the database before an upgrade from 3.x |
+| `CHECK_ROOM` | `true`: before an upgrade from 3.x stops the old OL-Hub, ask the cluster whether its nodes have room for the new pods |
 | `IMAGE_REGISTRY` | none: your registry with a copy of the images |
 | `IMAGE_PULL_SECRET` | none: the name of a registry secret in the namespace |
 | `CPU_LIMIT` | none; `1` per container when a quota of the namespace demands CPU limits |
@@ -561,6 +564,8 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | `helm 4 or newer is required` / `This is not an OpenShift cluster` | update Helm; `oc login` to the OpenShift cluster, not a plain Kubernetes context |
 | Licence activation fails with HTTP `000` | the workstation cannot reach OL-Hub/Keycloak Route over HTTPS (proxy, VPN, DNS). Fix access and run `./install.sh activate-license` |
 | The installer waits: `not scheduled: … Insufficient memory` | not enough free CPU/memory on any worker (see [Hardware sizing](#hardware-sizing)) or no default StorageClass: `oc -n <ns> describe pod <pod>` |
+| `no node has room for …` | An upgrade from 3.x stopped before the old OL-Hub was touched: the nodes have too little free CPU or memory for the new pods. Stop something else, add a node, or select fewer apps, then run it again |
+| `the upgrade of … from 3.x is not finished` | The upgrade stopped half-way. `./install.sh status` shows what runs, `./install.sh install` continues |
 | `the cluster cannot get this image` / `ImagePullBackOff` | the image is not reachable from the cluster, the pull secret is wrong, or that version does not exist. The installer checks this before it changes anything: [copy the images to your registry](#cluster-without-internet) |
 | Changing a password fails with "Check your current password" although it is right; the OL-Hub log shows `POST /auth-service/api/v1/users/password/change 401` | `hub-client` lacks the `kc-admin-api` scope (Keycloak 26.8), so Keycloak answers every Admin API call 401: `./install.sh sync-keycloak` |
 | App answers 401 with a valid session | Issuer or JWKS: check the app's `KEYCLOAK_*` against the Keycloak section; `./install.sh sync-keycloak` |

@@ -85,6 +85,7 @@ while (( $# )); do
   shift
 done
 [[ "$CMD" != upgrade ]] || CMD=install
+NS_OPT=${NAMESPACE_OPT:+ -n $NAMESPACE_OPT}      # for the commands that messages name
 
 STEP=0; STEPS=0
 step() { STEP=$((STEP + 1)); section "$STEP/$STEPS $*"; }
@@ -129,8 +130,14 @@ load_installed() {
   preflight
   load_config
   finalize_config
-  [[ "$LEGACY" != pending || "$CMD" != check-keycloak ]] || return 0
-  [[ "$LEGACY" != pending ]] || die "$NAMESPACE holds OL-Hub 3.x: ./install.sh install upgrades it first"
+  if [[ "$LEGACY" == pending ]]; then
+    case $CMD in check-keycloak|status) return 0 ;; esac
+    if exists_deploy ol-hub; then      # the upgrade stopped after OL-Hub 4.x was installed: looking is allowed, changing is not
+      case $CMD in logs|credentials) return 0 ;; esac
+      die "the upgrade of $NAMESPACE from 3.x is not finished: ./install.sh install$NS_OPT continues it"
+    fi
+    die "$NAMESPACE holds OL-Hub 3.x: ./install.sh install$NS_OPT upgrades it first"
+  fi
   exists_deploy ol-hub || [[ "$DRY_RUN" == true ]] || die "No OL-Hub in namespace $NAMESPACE - ./install.sh installs it"
 }
 
@@ -541,6 +548,8 @@ do_install() {
     info "checking Keycloak (nothing is changed there)"; keycloak_check || warn "the upgrade would stop here until this is fixed"; fi
   if [[ "$upgrading" == true && "$DRY_RUN" != true ]]; then
     if [[ "$KC_MODE" == external ]]; then keycloak_external; fi      # while the old OL-Hub still runs
+    if [[ "$CHECK_ROOM" == true ]] && deploy_ready hub-enterprise; then      # only while there is a running OL-Hub to lose
+      CHECKED_ROOM=true; spin "asking the cluster whether its nodes have room" check_room || exit 1; fi
     CHECKED_IMAGES=true; spin "getting the new images" check_new_images "${SELECTED_APPS[@]}" || exit 1
     step "The old OL-Hub: stop, back up, copy its files"
     legacy_stop_hub
@@ -833,6 +842,7 @@ http_code() { curl -sk --max-time 15 -o /dev/null -w '%{http_code}' "$1" 2>/dev/
 
 do_status() {
   load_installed
+  if [[ "$LEGACY" == pending ]] && ! exists_deploy ol-hub; then legacy_status; return; fi
   local c d bad=0 on p row img all
   section "Running (namespace $NAMESPACE)"
   mapfile -t all < <(components)
@@ -875,6 +885,7 @@ do_status() {
 
   section "Addresses"
   printf '  OL-Hub:    https://%s\n  Keycloak:  %s/admin\n' "$HUB_HOST" "$KC_PUBLIC"
+  if [[ "$LEGACY" == pending ]]; then warn "The upgrade from 3.x is not finished: ./install.sh install$NS_OPT continues it"; bad=1; fi
   if [[ "$LEGACY" == done ]]; then info "Upgraded from 3.x. Keep the Helm release '$LEGACY_RELEASE': it holds $(legacy_holds)"; fi
   return $bad
 }
@@ -1013,6 +1024,7 @@ on_exit() {
   if [[ -n "${NAMESPACE:-}" ]]; then
     rollback_undo
     psql_pod_down
+    [[ "${CHECKED_ROOM:-false}" != true ]] || room_pods_down
     [[ "${CHECKED_IMAGES:-false}" != true ]] || oc -n "$NAMESPACE" delete pod "ol-check-images-$$" --wait=false --ignore-not-found >/dev/null 2>&1
   fi
   (( rc != 0 )) || exit 0
@@ -1026,10 +1038,10 @@ on_exit() {
       oc -n "$NAMESPACE" scale deploy hub-enterprise --replicas="$LEGACY_REPLICAS" >/dev/null 2>&1 &&
         printf 'The database was not changed yet: the 3.x OL-Hub is started again.\n' >&2
     elif [[ "$LEGACY_MIGRATING" == true ]]; then
-      printf 'The 3.x OL-Hub is stopped and its data is kept. Run the upgrade again: it continues here.\nTo go back to 3.x instead: ./install.sh rollback-3x <backup file in generated/>\n' >&2
+      legacy_where_it_stopped >&2
     fi
   fi
-  printf 'Re-running ./install.sh is safe.  Help: ./install.sh status   ./install.sh logs <part>   README.md > Troubleshooting\n' >&2
+  printf 'Re-running ./install.sh is safe.  Help: ./install.sh status%s   ./install.sh logs <part>%s   README.md > Troubleshooting\n' "$NS_OPT" "$NS_OPT" >&2
   exit $rc
 }
 
