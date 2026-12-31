@@ -39,6 +39,9 @@ DB_PASSWORD=
 DB_SSL=false
 # CA certificate (.pem) of the server, when its certificate is not from a public authority (Amazon RDS, your own CA)
 DB_SSL_CA_FILE=
+# Self-signed, or no CA file at hand? true = the installer trusts the certificate the server shows when it installs. Nobody
+# checks then that it is the right server, so prefer the CA file. After a new certificate: ./install.sh install again.
+DB_SSL_TRUST_SERVER=false
 
 # --- Your own Keycloak instead of the one in the namespace -------------------------------------------------------
 # Its address up to and including /auth, e.g. https://sso.example.com/auth. OL-Hub always calls Keycloak under /auth

@@ -142,7 +142,7 @@ db_certificate_state() {
     | sed -n '/-----BEGIN CERTIFICATE/,/-----END CERTIFICATE/p' > "$tmp/chain" || true
   if [[ -s "$tmp/chain" ]]; then
     db_ca > "$tmp/ca"
-    how=(-untrusted "$tmp/chain"); [[ ! -s "$tmp/ca" ]] || how+=(-CAfile "$tmp/ca")
+    how=(-untrusted "$tmp/chain"); [[ ! -s "$tmp/ca" ]] || how+=(-partial_chain -CAfile "$tmp/ca")      # like Java: any certificate in the list will do
     CERT_ISSUER=$(openssl x509 -in "$tmp/chain" -noout -issuer 2>/dev/null | sed 's/^issuer= *//')
     if out=$(openssl verify "${how[@]}" "$tmp/chain" 2>&1); then CERT_STATE=ok
     elif grep -qi 'expired' <<<"$out"; then CERT_STATE=expired
@@ -156,15 +156,34 @@ db_certificate_problem() {   # after db_certificate_state: one line, or nothing
   local conf; conf=$(basename "$CONF_FILE")
   case $CERT_STATE in
     expired)  echo "the database's certificate has expired (issued by: $CERT_ISSUER)" ;;
-    wrong-ca) echo "the database's certificate (issued by: $CERT_ISSUER) does not belong to the CA certificate in use. Set DB_SSL_CA_FILE=<file.pem> in $conf and run ./install.sh install" ;;
-    private)  echo "the database's certificate is not from a public authority (issued by: $CERT_ISSUER). OL-Hub needs its CA certificate: set DB_SSL_CA_FILE=<file.pem> in $conf and run ./install.sh install" ;;
+    wrong-ca) if [[ "$DB_SSL_TRUST_SERVER" == true ]]; then echo "the database shows another certificate (issued by: $CERT_ISSUER) than the one trusted at the last install. When that is expected, run ./install.sh install: it trusts the new one"; else echo "the database's certificate (issued by: $CERT_ISSUER) does not belong to the CA certificate in use. Set DB_SSL_CA_FILE=<file.pem> in $conf and run ./install.sh install"; fi ;;
+    private)  echo "the database's certificate is not from a public authority (issued by: $CERT_ISSUER). OL-Hub needs its CA certificate: set DB_SSL_CA_FILE=<file.pem>, or DB_SSL_TRUST_SERVER=true to trust the certificate it shows, in $conf and run ./install.sh install" ;;
   esac
 }
+# DB_SSL_TRUST_SERVER=true: no CA file. The certificate the server shows now is taken as the trusted one, and is kept where
+# a CA file would be. The apps are all Java, which accepts a certificate that is itself in the truststore, whoever signed
+# it. Only "install" looks again, so a certificate that changed later is never accepted unseen.
+db_trust_server() {
+  local pem old
+  old=$(db_ca)
+  [[ "$CMD" == install || -z "$old" ]] || return 0
+  # shellcheck disable=SC2016
+  pem=$(oc -n "$NAMESPACE" exec "$PSQL_POD" -- sh -c 'openssl s_client -starttls postgres -connect "$OL_DB_HOST:$OL_DB_PORT" </dev/null 2>/dev/null' 2>/dev/null | openssl x509 2>/dev/null || true)
+  [[ -n "$pem" ]] || die "could not read the certificate of the database $DB_HOST:$DB_PORT. Set DB_SSL_CA_FILE=<file.pem> in $(basename "$CONF_FILE") instead of DB_SSL_TRUST_SERVER"
+  [[ "$pem" != "$old" ]] || return 0
+  jq -n --arg n "$DB_CA_CONFIGMAP" --arg c "$pem" '{apiVersion:"v1",kind:"ConfigMap",metadata:{name:$n},data:{"ca.crt":($c+"\n")}}' \
+    | oc -n "$NAMESPACE" apply -f - >/dev/null 2>&1 || die "could not store the certificate of the database (configmap $DB_CA_CONFIGMAP)"
+  [[ -z "$old" ]] || warn "the database shows another certificate than the one trusted until now. The new one is trusted from here on"
+  info "trusted without a check of who issued it (DB_SSL_TRUST_SERVER=true):"
+  openssl x509 -noout -subject -issuer -enddate -fingerprint -sha256 <<<"$pem" | sed 's/^/      /'
+  write_global_values
+}
 db_check_certificate() {
-  local why; db_certificate_state; why=$(db_certificate_problem)
+  local why; [[ "$DB_SSL_TRUST_SERVER" != true ]] || db_trust_server
+  db_certificate_state; why=$(db_certificate_problem)
   [[ -z "$why" ]] || die "$why"
   case $CERT_STATE in
     ok)      ok "the database's certificate is trusted" ;;
-    unknown) warn "this computer does not know the authority of the database's certificate (issued by: $CERT_ISSUER). If the APIs of OL-Hub answer \"SSL handshake failed\" later: DB_SSL_CA_FILE in $(basename "$CONF_FILE")" ;;
+    unknown) warn "this computer does not know the authority of the database's certificate (issued by: $CERT_ISSUER). If the APIs of OL-Hub answer \"SSL handshake failed\" later: DB_SSL_CA_FILE or DB_SSL_TRUST_SERVER in $(basename "$CONF_FILE")" ;;
   esac
 }

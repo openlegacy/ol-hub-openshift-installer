@@ -203,6 +203,7 @@ first_run_questions() {
   fi
   if $own_db; then
     set_conf DB_HOST "$DB_HOST"; set_conf DB_PORT "$DB_PORT"; set_conf DB_NAME "$DB_NAME"; set_conf DB_USER "$DB_USER"; set_conf DB_SSL "$DB_SSL"; [[ -z "$DB_SSL_CA_FILE" ]] || set_conf DB_SSL_CA_FILE "$DB_SSL_CA_FILE"
+    [[ "$DB_SSL_TRUST_SERVER" != true ]] || set_conf DB_SSL_TRUST_SERVER true
   fi
   if $own_kc; then set_conf KEYCLOAK_URL "$KEYCLOAK_URL"; fi
   CONF_EXISTS=true
@@ -221,9 +222,11 @@ ask_database() {
   if yes_no "     Encrypt the connections (TLS)?" y; then DB_SSL=true; else DB_SSL=false; return 0; fi
   echo "     Is the server's certificate from a private or cloud provider's CA (Amazon RDS, your company)? OL-Hub"
   echo "     needs that CA certificate then, as a .pem file. Enter = no, it is from a public authority."
+  echo "     Self-signed, or no CA file at hand? Type: trust   The installer then trusts the certificate the server shows."
   while :; do
     ask DB_SSL_CA_FILE "     CA certificate file" "$DB_SSL_CA_FILE"
     [[ -n "$DB_SSL_CA_FILE" ]] || break
+    if [[ "$DB_SSL_CA_FILE" == trust ]]; then DB_SSL_CA_FILE=""; DB_SSL_TRUST_SERVER=true; break; fi
     DB_SSL_CA_FILE=$(abs_path "$DB_SSL_CA_FILE" || true)
     ca_file_ok "$DB_SSL_CA_FILE" && break
     echo "     $CA_ERR"; DB_SSL_CA_FILE=""
@@ -462,7 +465,7 @@ show_plan() {
     *)        info "Keycloak:   $KC_PUBLIC (in the namespace)"; info "            version $(version_note keycloak "$IMAGE_KEYCLOAK")" ;;
   esac
   if [[ "$BUNDLED_DB" == true ]]; then info "Database:   PostgreSQL in the namespace$([[ "$LEGACY_POSTGRES" != true ]] || echo ' (from 3.x, stays as it is)')"
-  else info "Database:   $DB_HOST:$DB_PORT/$DB_NAME (your own$([[ "$DB_SSL" != true ]] || echo ', encrypted'))"; fi
+  else info "Database:   $DB_HOST:$DB_PORT/$DB_NAME (your own$([[ "$DB_SSL" != true ]] || echo ', encrypted')$([[ "$DB_SSL_TRUST_SERVER" != true ]] || echo ', trusts the certificate the server shows'))"; fi
   if [[ -n "$MASTER_LICENSE_FILE" ]]; then read_license
   elif [[ "$LEGACY" != no ]]; then info "Licence:    the one OL-Hub has"
   elif ! exists_deploy ol-hub; then info "Licence:    none yet - give it later in OL-Hub, or with ./install.sh activate-license <file>"; fi

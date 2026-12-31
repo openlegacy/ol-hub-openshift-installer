@@ -199,6 +199,7 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 <fieldset id="tlsbox"><legend>How do connections to it work?</legend><div class="cards">
 <label class="pick"><input type="radio" name="tls" id="tls-private" value="private"><b>Encrypted, private CA</b><span>Your company's CA, or Amazon RDS</span></label>
 <label class="pick"><input type="radio" name="tls" id="tls-public" value="public"><b>Encrypted, public CA</b><span>A certificate browsers trust too</span></label>
+<label class="pick"><input type="radio" name="tls" id="tls-trust" value="trust"><b>Encrypted, self-signed</b><span>No CA file: trust the certificate the server shows</span></label>
 <label class="pick"><input type="radio" name="tls" id="tls-no" value="no"><b>Not encrypted</b><span>Plain connection</span></label></div></fieldset>
 <div class="fields"><div class="fld" id="f-dbhost"><label for="dbhost">PostgreSQL host</label><input type="text" id="dbhost" name="dbhost" spellcheck="false"><small>The name that the pods in the cluster can reach</small></div></div>
 </section>
@@ -296,7 +297,7 @@ const HELP=[
  ['pods in <namespace> cannot open https://...','The pods, not your computer, must reach your Keycloak. Open the way out of the namespace (network policy, egress firewall, DNS). If pods need another address: KEYCLOAK_INTERNAL_URL.'],
  ['the cluster cannot use the database ...','The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the nodes of the cluster, host name, pg_hba.conf.'],
  ['database user ... may not create everything OL-Hub needs','As the database administrator: ALTER DATABASE <name> OWNER TO <user>;'],
- ["the database's certificate is not from a public authority / SSL handshake failed",'Give the CA certificate of the database: DB_SSL_CA_FILE=./db-ca.pem in install.conf, then run the installer again.'],
+ ["the database's certificate is not from a public authority / SSL handshake failed",'Give the CA certificate of the database: DB_SSL_CA_FILE=./db-ca.pem in install.conf. No CA file? Set DB_SSL_TRUST_SERVER=true instead. Then run the installer again.'],
  ['the PostgreSQL server has no extension pg_trgm','Install the contrib package of PostgreSQL on the server (postgresql-contrib). Cloud databases have it.'],
  ['these are your own, but use OL-Hub\'s tables, and would be lost','Views or foreign keys of your own on OL-Hub\'s tables. Save their definitions, drop them, go back to 3.x, create them again.'],
  ['OL-Hub 3.x connects to your PostgreSQL without encryption','On the way back to 3.x: let the database accept unencrypted connections for OL-Hub\'s user until you are on 4.x again. Then run the rollback again.'],
@@ -434,6 +435,7 @@ function draw(){
  if(!up)F.push('','# no licence yet? delete this line, and use ./install.sh activate-license later','MASTER_LICENSE_FILE=./license.jwt',`TENANT_ORGANIZATION="${S.org.replace(/["$`\\]/g,'')}"`);
  if(db&&!up)F.push('','# your PostgreSQL',`DB_HOST=${safe(S.dbhost)}`,'DB_PORT=5432','DB_NAME=olhubdb','DB_USER=olhub',`DB_SSL=${tls}`);
  if(ca)F.push(...(up?['','# your PostgreSQL is found by itself; it needs the CA']:[]),'DB_SSL_CA_FILE=./db-ca.pem');
+ if(db&&S.tls==='trust')F.push(...(up?['','# your PostgreSQL is found by itself']:[]),'# trust the certificate your PostgreSQL shows; compare the printed fingerprint','DB_SSL_TRUST_SERVER=true');
  if(kc&&!up)F.push('','# your Keycloak',`KEYCLOAK_URL=https://${safe(S.kchost).replace(/\/(auth\/?)?$/,'')}/auth`);
  if(reg)F.push('','# your registry',`IMAGE_REGISTRY=${safe(S.reghost)}`,'IMAGE_PULL_SECRET=openlegacy-pull');
  // every version is listed; only a changed one is a setting, so a newer installer still brings its own tags
@@ -463,7 +465,7 @@ function draw(){
 
  // the diagram
  const nd=(id,i,name,text,cls='')=>`<div class="n ${cls}" id="n-${id}"><b>${ic(i)}<span>${name}</span></b><span data-t>${text}</span><span class="ck">${tick}</span></div>`;
- const PG=nd('pg','db',db?'Your PostgreSQL':'PostgreSQL',db?(tls?'encrypted'+(ca?', your CA':''):'not encrypted'):up?'stays, with its volume':'new, 20 GB volume',db?'own':up?'':'new'),KC=nd('kc','key',kc?'Your Keycloak':'Keycloak',up?'stays as it is':kc?'you import one file':'new',kc?'own':up?'':'new'),gap='<i></i>';
+ const PG=nd('pg','db',db?'Your PostgreSQL':'PostgreSQL',db?(tls?'encrypted'+(ca?', your CA':S.tls==='trust'?', self-signed':''):'not encrypted'):up?'stays, with its volume':'new, 20 GB volume',db?'own':up?'':'new'),KC=nd('kc','key',kc?'Your Keycloak':'Keycloak',up?'stays as it is':kc?'you import one file':'new',kc?'own':up?'':'new'),gap='<i></i>';
  $('nodes').innerHTML=`<div class="${up?'up':''}"><div class="g t">${nd('pc','pc','You','install.sh')+nd('people','people','People',up?'same address':'through the router')+nd('reg','reg','Images',reg?'your registry':'public.ecr.aws',reg?'own':'')}</div>
  <div class="ns" id="n-ns"><em>Namespace ${esc(N)}</em><div class="g h">${nd('hub','hub','OL-Hub 4',up?'new, at the old address':'new','new')+(up?nd('old','hub','OL-Hub 3.x','kept for the way back','old'):'')}</div>
  <div class="n new" id="n-apps"><b>${ic('apps')}<span>Apps</span></b><div class="chips">${apps.map(k=>`<span>${APPS[k][0]}</span>`).join('')||'none marked'}</div><span class="ck">${tick}</span></div>

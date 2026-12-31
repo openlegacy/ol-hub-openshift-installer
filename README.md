@@ -269,6 +269,10 @@ and give the password once: `DB_PASSWORD='...' ./install.sh`. It is kept in the 
   authorities. When yours is from a private or cloud provider's CA (Amazon RDS, your company), give its CA certificate:
   `DB_SSL_CA_FILE=./db-ca.pem`. The installer checks the certificate before it installs anything, and keeps the CA in the
   ConfigMap `ol-db-ca`. The apps get the same CA; Keycloak encrypts, but does not check the certificate.
+- **Self-signed certificate, and no CA file?** Set `DB_SSL_TRUST_SERVER=true` instead of `DB_SSL_CA_FILE`. The installer reads the
+  certificate the server shows, prints it, and trusts exactly that one. Compare the fingerprint with your database
+  administrator: nothing else checks that it is the right server. When the server gets a new certificate, OL-Hub refuses it
+  until you run `./install.sh install` again. The CA file is the better choice when you can get it.
 - **New password, or a new CA?** Give it once: `DB_PASSWORD='...' ./install.sh install`. It is checked first, then everything that
   uses it restarts. After an upgrade from 3.x that includes the Keycloak of 3.x when it is still in use.
 - The bundled Keycloak uses the same database (schema `keycloak`).
@@ -405,7 +409,7 @@ manifests. `HELM_TIMEOUT=30m ./install.sh install` for slow nodes (default 15m p
 | `TENANT_ORGANIZATION`, `TENANT_CONTACT`, `TENANT_ID` | `OpenLegacy`, `ol-hub`, `4a6bfc5d-3bae-45a3-99b9-d1e255875adb` |
 | `HUB_ADMIN_EMAIL` | `admin@openlegacy.com`: email of the Keycloak admin user `ol-hub` (set again on every `sync-keycloak`; empty = none) |
 | `EXTRA_REDIRECT_URIS` | none |
-| `DB_HOST` … `DB_PASSWORD`, `DB_SSL`, `DB_SSL_CA_FILE` | the PostgreSQL in the namespace; see [Your own PostgreSQL](#your-own-postgresql) |
+| `DB_HOST` … `DB_PASSWORD`, `DB_SSL`, `DB_SSL_CA_FILE`, `DB_SSL_TRUST_SERVER` | the PostgreSQL in the namespace; see [Your own PostgreSQL](#your-own-postgresql) |
 | `KEYCLOAK_URL`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_INTERNAL_URL`, `KEYCLOAK_CA` | the Keycloak in the namespace; see [Your own Keycloak](#your-own-keycloak) |
 | `KEYCLOAK_MANAGE` | `auto`: the installer changes the realm only in a Keycloak it installed itself. After an upgrade from 3.x it only checks. `true`: add missing settings on every run. `false`: never |
 | `UPGRADE_BACKUP` | `true`: back up the database before an upgrade from 3.x |
@@ -575,7 +579,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 | `licence … is already stored for tenant …` | That licence was used for another tenant. Set `TENANT_ID` to the id shown to re-run for that tenant. A new tenant needs its own licence |
 | Login redirect error "Invalid parameter: redirect_uri" | The page's origin is not in `hub-spa`: `./install.sh check-keycloak` names the address. Then `./install.sh sync-keycloak`, or add it in your own Keycloak. Other addresses: `EXTRA_REDIRECT_URIS` |
 | `the rules of the cluster do not allow …` / `the quota of namespace … is too small` | Nothing was installed yet. If the quota fills up later, the installer waits and says so: it goes on by itself once the quota is raised. Give the list to your cluster administrator: [For the cluster administrator](#for-the-cluster-administrator) |
-| `the database's certificate is not from a public authority` / OL-Hub APIs answer 500 `SSL handshake failed` | `DB_SSL_CA_FILE`: [Your own PostgreSQL](#your-own-postgresql) |
+| `the database's certificate is not from a public authority` / OL-Hub APIs answer 500 `SSL handshake failed` | `DB_SSL_CA_FILE` or `DB_SSL_TRUST_SERVER`: [Your own PostgreSQL](#your-own-postgresql) |
 | `the cluster cannot use the database …` | The pods cannot reach your PostgreSQL, or it refuses the user: firewall from the cluster's nodes, host name, `pg_hba.conf` |
 | `pods in … cannot open https://…` | The way out of the namespace to your Keycloak is closed (network policy, egress firewall, DNS), or pods need another address: `KEYCLOAK_INTERNAL_URL` |
 | `client hub-client cannot sign in with the secret OL-Hub has` | Give the secret from your Keycloak (*Clients > hub-client > Credentials*) once: `read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET`, paste it, Enter, then `./install.sh install` |

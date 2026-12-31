@@ -49,7 +49,7 @@ legacy_settings() {
     DB_NAME=$(legacy_value OL_DB_NAME); DB_USER=$(legacy_value OL_DB_USER)
     [[ -n "$DB_PASSWORD" || -n "$(secret_value ol-db OL_DB_PASSWORD)" ]] || DB_PASSWORD=$(legacy_value OL_DB_PASSWORD)
     : "${DB_PORT:=5432}" "${DB_NAME:=postgres}" "${DB_USER:=postgres}"
-    [[ "$(legacy_value OL_DB_FORCE_SSL)" != true && "$(secret_value ol-db OL_DB_FORCE_SSL)" != true && -z "$DB_SSL_CA_FILE" ]] || DB_SSL=true
+    [[ "$(legacy_value OL_DB_FORCE_SSL)" != true && "$(secret_value ol-db OL_DB_FORCE_SSL)" != true && -z "$DB_SSL_CA_FILE" && "$DB_SSL_TRUST_SERVER" != true ]] || DB_SSL=true
     [[ -n "$DB_HOST" ]] || die "cannot read the database address of the 3.x install (secret hub-enterprise, OL_DB_HOST)"
   fi
 
