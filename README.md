@@ -36,12 +36,16 @@ Contents: [Requirements](#requirements) · [How to install](#how-to-install) · 
 
 | | Requirement |
 |---|---|
-| OS | Linux or macOS (on Windows: WSL 2) |
-| Shell | **bash 4+**. On macOS the system bash is 3.2: run `brew install bash` |
-| Tools | `oc` (OpenShift CLI, matching the cluster's minor version ±1), **`helm` 4+** (tested with 4.3), `jq` 1.6+, `openssl`, `curl`, `base64` |
+| OS | Linux, macOS or Windows. On Windows run it in **Git Bash**, which comes with [Git for Windows](https://git-scm.com/downloads/win), or in WSL 2. In PowerShell or the Command Prompt start it with `.\install.cmd` in the place of `./install.sh`: it runs in Git Bash, so Git for Windows is needed there too |
+| Shell | **bash 4+**. On macOS the system bash is 3.2: run `brew install bash`. Git Bash has bash 5 |
+| Tools | `oc` (OpenShift CLI, matching the cluster's minor version ±1), **`helm` 4+** (tested with 4.3), `jq` 1.6+ (on Windows: `winget install jqlang.jq`), `openssl`, `curl`, `base64` |
 | Network | the cluster API (`oc login`), and **HTTPS to OL-Hub and Keycloak Routes**: the installer signs in as the admin user and activates the licence through OL-Hub's public URL |
 | Disk | a few MB (`generated/` holds the rendered values and manifests) |
 | Files | the master-licence key from OpenLegacy, saved as a file (`*.jwt`). It can also be given later, in OL-Hub |
+
+**In Git Bash**, paths in `install.conf` can be `./license.jwt`, `C:/Users/me/license.jwt` or `/c/Users/me/license.jwt`; put a path with `\`
+in quotes. Windows has no Linux file modes: the backup in `generated/` is protected by the rights of the folder, so keep the
+installer in your own user folder.
 
 Before it changes anything, the installer checks the tools, the login, your permissions in the namespace, the storage
 class, the quotas and security rules of the cluster, that the cluster can get every image, and your own database or Keycloak
@@ -570,6 +574,7 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 
 | Symptom | Cause / fix |
 |---|---|
+| `'jq' is required` in Git Bash, after you installed it | open a new Git Bash window: an open one does not see new programs |
 | `bash 4+ is required` | bash 3 (macOS default): `brew install bash`, then run `install.sh` with the new bash |
 | `helm 4 or newer is required` / `This is not an OpenShift cluster` | update Helm; `oc login` to the OpenShift cluster, not a plain Kubernetes context |
 | Licence activation fails with HTTP `000` | the workstation cannot reach OL-Hub/Keycloak Route over HTTPS (proxy, VPN, DNS). Fix access and run `./install.sh activate-license` |
@@ -612,10 +617,11 @@ To set one key afterwards (this restarts the app), run `./install.sh set-secret 
 
 ```
 install.sh            entry point: menu, install, status, ... (./install.sh help)
+install.cmd           starts install.sh from PowerShell, the Command Prompt or a double-click (Windows)
 guide.html            interactive guide: open it in a browser, works offline
 install.conf.example  settings template
 images.conf           image per component
-lib/                  ui.sh (messages, questions), menu.sh, picklist.sh, common.sh (settings, app catalog), cluster.sh (checks),
+lib/                  windows.sh (Git Bash), ui.sh (messages, questions), menu.sh, picklist.sh, common.sh (settings, app catalog), cluster.sh (checks),
                       secrets.sh, db.sh, keycloak.sh, tenant.sh (tenant, licence), legacy.sh (upgrade from 3.x), credentials.sh, carry.sh
 charts/ol-postgres    PostgreSQL 17
 charts/ol-keycloak    Keycloak + realm ol-hub template (files/realm-ol-hub.json)

@@ -158,6 +158,8 @@ fieldset{border:0;padding:0;margin:0 0 24px}legend{font:700 17px Inter,Roboto,sa
 #ways .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}#ways{margin-bottom:18px}
 .code{background:#0f172a;color:#e2e8f0;border-radius:12px;overflow:hidden;margin:0 0 20px;box-shadow:var(--sh)}
 .code header{display:flex;align-items:center;justify-content:space-between;padding:7px 8px 7px 16px;background:#1e293b;font:500 13px Roboto,sans-serif;color:#cbd5e1}
+.code.file{background:var(--card);color:var(--ink);border:2px dashed var(--line2)}.code.file header{background:var(--tint);color:var(--ink);font-weight:500}.code .note{padding:12px 16px;border-bottom:1px solid var(--line2);font-size:15px}.code .note p{margin:0;max-width:none}.code.file pre i{color:var(--soft)}
+.how{background:var(--card);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--sh);padding:14px 16px;margin:0 0 20px}.how b{font:700 15px/1.3 Inter,Roboto,sans-serif}.how p{margin:5px 0 0;color:var(--soft);font-size:15px}.how a{color:var(--blue-ink)}.how p:first-child{margin-top:0}.code .cta{background:var(--orange);border-color:var(--orange)}.code .cta:hover{background:var(--orange-hot)}
 .code button{min-height:32px;padding:0 14px;font-size:13px;background:#334155;border-color:#475569;color:#fff}.code button:hover{background:#475569}
 pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}pre i{font-style:normal;color:#94a3b8}
 .todo pre,.next pre{background:#0f172a;color:#e2e8f0;border-radius:8px;margin-top:8px;padding:10px 12px}
@@ -231,7 +233,7 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 
 <section class="step" data-step="images"><h1>Which versions?</h1><p class="lead">These are the image tags this installer uses. Keep them, unless OpenLegacy gives you another tag.</p>
 <div class="imgs" id="imgs"></div>
-<div class="code"><header>These versions in install.conf<button type="button" data-copy="tags">Copy</button></header><pre id="tags"></pre></div>
+<div class="code file"><header>These versions in install.conf<button type="button" data-copy="tags">Copy</button></header><pre id="tags"></pre></div>
 <div id="copybox"><h2 id="copytitle"></h2><p id="copytext"></p>
 <fieldset id="ways"><legend hidden>How to copy</legend><div class="cards">
 <label class="pick"><input type="radio" name="way" id="way-inst" value="inst"><b>With the installer</b><span>Uses oc. Tries again when the public registry is busy. Needs install.conf</span></label>
@@ -250,8 +252,10 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 <div class="play"><button type="button" class="cta" id="playbtn">Play</button><button type="button" id="prevact">Previous</button><button type="button" id="nextact">Next stage</button></div>
 <ol class="acts" id="acts"></ol></section>
 
-<section class="step" data-step="run"><h1 id="runtitle"></h1><p class="lead">Save <code>install.conf</code> in the folder of <code>install.sh</code>. It holds no passwords. Without it, <code>./install.sh</code> asks the same questions.</p>
-<div class="code"><header>install.conf<span><button type="button" id="saveconf">Save file</button> <button type="button" data-copy="conf">Copy</button></span></header><pre id="conf"></pre></div>
+<section class="step" data-step="run"><h1 id="runtitle"></h1><p class="lead" id="runlead"></p>
+<div id="steps"></div><div id="cdcmd"></div>
+<div class="code file" id="confbox"><header><span id="conftitle"></span><span><button type="button" class="cta" id="saveconf">Save file</button> <button type="button" data-copy="conf">Copy text</button></span></header><div class="note" id="confnote"></div><pre id="conf"></pre></div>
+<div id="mvcmd"></div>
 <div id="cmds"></div></section>
 
 <section class="step" data-step="after"><h1>It runs. What now?</h1><p class="lead">A few minutes that save hours later.</p><div id="afters"></div><button type="button" id="reset">Start over with new answers</button></section>
@@ -313,6 +317,7 @@ const HELP=[
  ['Licence activation fails with HTTP 000','Your computer cannot reach OL-Hub over HTTPS (proxy, VPN, DNS). Fix it, then ./install.sh activate-license <file>'],
  ['would put the older ... on the same database','This installer is older than the OL-Hub that runs. Use the newer one.'],
  ['The upgrade stopped in the middle','Before the database is updated, the 3.x OL-Hub is started again by itself. After that, run the same command again: it continues.'],
+ ["'jq' is required but not installed",'Windows: winget install jqlang.jq, then open a new Git Bash. macOS: brew install jq. Linux: from your package manager.'],
  ['bash 4+ is required','macOS has bash 3. brew install bash, then run install.sh with it.']];
 const SEC=[
  ['Rights','Role edit (or admin) in one namespace. No cluster administrator, no cluster roles, operators, custom resources or security context constraints.'],
@@ -325,7 +330,7 @@ const SEC=[
  ['Good to know','TLS ends at the router (edge). The root file system of the containers is writable. One pod per part: no high availability.']];
 
 // one block per thing to paste: a command that asks for a password would swallow the lines pasted after it
-const shade=a=>a.map(x=>x.startsWith('#')?`<i>${esc(x)}</i>`:esc(x)).join('\n'),blocks=(id,a)=>{$(id).innerHTML=a.map(([t,...l],i)=>`<div class="code"><header><span>${a.length>1?i+1+'. ':''}${esc(t)}</span><button type="button" data-copy="${id}-${i}">Copy</button></header><pre id="${id}-${i}">${shade(l)}</pre></div>`).join('')};
+const shade=a=>a.map(x=>x.startsWith('#')?`<i>${esc(x)}</i>`:esc(x)).join('\n'),blocks=(id,a,n=0)=>{$(id).innerHTML=a.map(([t,...l],i)=>`<div class="code"><header><span>${n+a.length>1?n+i+1+'. ':''}${esc(t)}</span><button type="button" data-copy="${id}-${i}">Copy</button></header><pre id="${id}-${i}">${shade(l)}</pre></div>`).join('')};
 const code=t=>`<pre>${esc(t)}</pre>`,and=a=>a.filter(Boolean).join(' and ');
 function picked(){const s=new Set(S.apps.filter(k=>APPS[k]));if(S.goal==='up')s.add('ol-integration');for(const k of [...s])for(const x of APPS[k][5])s.add(x);return Object.keys(APPS).filter(k=>s.has(k))}
 const tagok=v=>/^(sha256:[a-f0-9]{64}|\w[\w.-]{0,127})$/.test(v);
@@ -421,7 +426,7 @@ function draw(){
    ['kc-later','Later, only when you add OL Code, OL Terminal or DataIQ: Clients > hub-spa > Settings > Valid redirect URIs. <code>./install.sh check-keycloak</code> shows the address to add.'])}
   T.push(['Keycloak team'+(up?': before the upgrade':''),K])}
  if(up&&!kc)T.push(['Keycloak from 3.x',[['ks-none','<b>Before the upgrade: nothing.</b> The upgrade does not change this Keycloak. Realm, users and passwords stay.'],['ks-sync','<b>After the upgrade, once:</b> this shows which settings 4.x needs, asks, and adds them after your yes. Until then people can sign in, but the Team page and changing a password can fail.'+code(`./install.sh sync-keycloak -n ${N}`)]]]);
- const Y=[['you-tools','A Linux or macOS computer (Windows: WSL 2) with bash 4, <code>oc</code>, Helm 4, <code>jq</code>, <code>curl</code> and <code>openssl</code>. It reaches the cluster and the addresses of OL-Hub.']];
+ const Y=[['you-tools','A computer with Linux, macOS or Windows. On Windows use <b>Git Bash</b>, which comes with <a href="https://git-scm.com/downloads/win">Git for Windows</a>, or WSL 2; macOS needs bash 4. It has <code>oc</code>, Helm 4, <code>jq</code>, <code>curl</code> and <code>openssl</code>. It reaches the cluster and the addresses of OL-Hub.']];
  if(!up)Y.push(['you-lic','The master licence from OpenLegacy, a <code>.jwt</code> file. You can also give it later.']);
  if(reg)Y.push(['you-reg','A computer that reaches both the internet and your registry, to copy the images.']);
  if(up)Y.push(['you-time','A maintenance window. OL-Hub is away for about 2 to 5 minutes; plan 15, plus the time for the backup of a large database. Tell the people who call its APIs.'],['you-keep','Room for the backup file on this computer. Keep the folder <code>generated/</code> until you no longer need the way back.']);
@@ -447,7 +452,18 @@ function draw(){
  X.push(['Look first: shows the plan, changes nothing','./install.sh install --dry-run -y']);
  if(db&&!up)X.push(['The database password, needed once','read -rs -p "Database password: " DB_PASSWORD; export DB_PASSWORD']);
  X.push([up?'Upgrade: it shows the plan and asks before it starts':'Install: it shows the plan and asks before it starts','./install.sh install']);
- $('conf').innerHTML=shade(F);blocks('cmds',X);
+ $('conf').innerHTML=shade(F);
+ // this page is in the folder of install.sh: opened from there, it knows the folder
+ const here=location.protocol==='file:'&&!location.host?decodeURIComponent(location.pathname).replace(/\/[^\/]*$/,'').replace(/^\/(?=[A-Za-z]:)/,''):'',hand=!false,put=[!up&&'<code>license.jwt</code>',ca&&'<code>db-ca.pem</code>'].filter(Boolean);
+ $('runlead').innerHTML=hand?'From top to bottom, all in one terminal window.':'Save <code>install.conf</code> in the folder of <code>install.sh</code>. It holds no passwords.';
+ $('steps').hidden=$('cdcmd').hidden=$('confnote').hidden=$('mvcmd').hidden=!hand;
+ $('steps').innerHTML='<div class="how"><b>1. Open a terminal</b><p><b>Windows:</b> Git Bash, from the Start menu. All commands on this page work there as they are. No Git Bash? It comes with <a href="https://git-scm.com/downloads/win">Git for Windows</a>. <b>macOS and Linux:</b> the Terminal.</p><p><b>You prefer PowerShell?</b> Install Git for Windows too, and type <code>.\\install.cmd</code> in the place of <code>./install.sh</code>. Save <code>install.conf</code> in the folder of the installer yourself.'+(X.some(c=>c.some(l=>l.includes('read -rs')))?' A step with <code>read</code> works only in Git Bash; the installer asks for a missing database password itself.':'')+'</p></div>';
+ blocks('cdcmd',[['Go to the folder of the installer','# the folder with install.sh and this page',`cd "${here&&!/["$`\\]/.test(here)?here:'<folder of install.sh>'}"`]],1);
+ $('cdcmd').insertAdjacentHTML('afterbegin','<div class="how"><p><b>Only this page, and no install.sh next to it?</b> Get the installer first: <code>git clone https://github.com/openlegacy/ol-hub-openshift-installer.git</code>, or <a href="https://github.com/openlegacy/ol-hub-openshift-installer/archive/refs/heads/develop.zip">download it as a zip file</a> and unpack it.</p></div>');;
+ $('conftitle').textContent=hand?'3. Save this file: install.conf':'install.conf';
+ $('confnote').innerHTML=`<p><b>This is a file, not a command.</b> Do not paste it into the terminal: press <b>Save file</b>, and put it in the folder of the installer${put.length?', together with '+and(put):''}. It holds no passwords. Without it, <code>./install.sh</code> asks the same questions.</p>`;
+ blocks('mvcmd',[['Move the saved file to that folder','# when your browser saved it in Downloads','mv -i ~/Downloads/install.conf .']],3);
+ blocks('cmds',X,hand?4:0);
  $('runtitle').textContent=up?'Run the upgrade':'Run the install';
 
  const nx=(i,t,b)=>`<div class="next"><div class="ic">${ic(i)}</div><div><h3>${t}</h3>${b}</div></div>`;
@@ -534,7 +550,7 @@ $('form').addEventListener('submit',e=>e.preventDefault());
 $('teams').addEventListener('change',e=>{const k=e.target.dataset.do;if(k){S.done={...S.done,[k]:e.target.checked};save();const d=e.target.closest('details'),b=[...d.querySelectorAll('[data-do]')],n=b.filter(x=>x.checked).length,m=d.querySelector('em');m.textContent=`${n} of ${b.length} done`;m.className=n===b.length?'all':''}});
 $('reset').onclick=()=>{S={...DEF,done:{}};save();draw();go('goal')};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;const p=$(b.dataset.copy);
- try{await navigator.clipboard.writeText(p.textContent);b.textContent='Copied'}catch(x){const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected'}setTimeout(()=>b.textContent='Copy',1600)});
+ try{await navigator.clipboard.writeText(p.textContent);b.dataset.was??=b.textContent;b.textContent='Copied'}catch(x){const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);b.dataset.was??=b.textContent;b.textContent='Selected'}setTimeout(()=>b.textContent=b.dataset.was,1600)});
 $('saveconf').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('conf').textContent+'\n'],{type:'application/octet-stream'}));a.download='install.conf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);$('saveconf').textContent='Saved';setTimeout(()=>$('saveconf').textContent='Save file',1600)};
 function table(id,rows,q){const w=q.trim().toLowerCase().split(/\s+/),r=rows.filter(x=>w.every(y=>(x[0]+' '+x[1]).toLowerCase().includes(y)));$(id).innerHTML=r.map(x=>`<div><b>${esc(x[0])}</b><span>${id==='t-daily'?'<code>'+esc(x[1])+'</code>':esc(x[1])}</span></div>`).join('')||'<div><span>Nothing found. Try one word, or look in README.md under Troubleshooting.</span></div>'}
 $('q-daily').oninput=e=>table('t-daily',DAILY,e.target.value);$('q-help').oninput=e=>table('t-help',HELP,e.target.value);table('t-daily',DAILY,'');table('t-help',HELP,'');table('t-sec',SEC,'');

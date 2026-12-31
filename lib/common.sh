@@ -222,15 +222,12 @@ load_config() {
   : "${OL_INTEGRATION_RBAC:=auto}"
   : "${MASTER_LICENSE_FILE:=}" "${TENANT_ORGANIZATION:=OpenLegacy}" "${TENANT_CONTACT:=}" "${TENANT_ID:=}" "${HUB_ADMIN_EMAIL=admin@openlegacy.com}"
   CONF_TENANT_ID=$TENANT_ID   # read_tenant() overwrites TENANT_ID with what it finds in the database
-  if [[ -n "$DB_SSL_CA_FILE" && "$DB_SSL_CA_FILE" != /* ]]; then
-    DB_SSL_CA_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${DB_SSL_CA_FILE#./}"
-  fi
-  if [[ -n "$KEYCLOAK_CA" && "$KEYCLOAK_CA" != /* ]]; then
-    KEYCLOAK_CA="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${KEYCLOAK_CA#./}"
-  fi
-  if [[ -n "$MASTER_LICENSE_FILE" && "$MASTER_LICENSE_FILE" != /* ]]; then
-    MASTER_LICENSE_FILE="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${MASTER_LICENSE_FILE#./}"
-  fi
+  for v in DB_SSL_CA_FILE KEYCLOAK_CA MASTER_LICENSE_FILE; do      # relative to the folder of install.conf
+    [[ -n "${!v}" ]] || continue
+    b=$(native_path "${!v}")
+    is_full_path "$b" || b="$(cd "$(dirname "$CONF_FILE")" 2>/dev/null && pwd)/${b#./}"
+    printf -v "$v" '%s' "$b"
+  done
   [[ "$TENANT_ORGANIZATION$TENANT_CONTACT" != *'$'* ]] || die "TENANT_ORGANIZATION / TENANT_CONTACT must not contain '\$'"
   in_list "$OL_INTEGRATION_RBAC" auto legacy hub ||
     die "OL_INTEGRATION_RBAC must be auto, legacy (OL-Hub 4.0.3 and earlier) or hub (OL-Hub 4.0.4 and later)"

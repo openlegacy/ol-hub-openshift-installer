@@ -151,8 +151,8 @@ q_heading() { printf '\n  %s%s%s\n' "$C_BOLD" "$1" "$C_RESET"; }
 # A path as the user typed it (relative to the folder they ran the installer from) -> absolute path
 abs_path() {   # returns 1 when its folder does not exist
   local p=$1 d
-  p=${p/#\~\//$HOME/}
-  [[ "$p" == /* ]] || p="${CALLER_DIR:-$ROOT}/$p"
+  p=$(native_path "${p/#\~\//$HOME/}")
+  is_full_path "$p" || p="${CALLER_DIR:-$ROOT}/$p"
   d=$(cd "$(dirname "$p")" 2>/dev/null && pwd) || { printf '%s' "$1"; return 1; }
   printf '%s/%s' "$d" "$(basename "$p")"
 }
@@ -160,6 +160,7 @@ abs_path() {   # returns 1 when its folder does not exist
 open_url() {
   case "$(uname -s)" in
     Darwin) open "$1" >/dev/null 2>&1 && return 0 ;;
+    MINGW*|MSYS*|CYGWIN*) cmd.exe /c start "" "$1" >/dev/null 2>&1 && return 0 ;;
     Linux)
       if grep -qi microsoft /proc/version 2>/dev/null; then (cd /mnt/c 2>/dev/null; cmd.exe /c start "" "$1" >/dev/null 2>&1) && return 0
       elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1" >/dev/null 2>&1 & return 0; fi ;;

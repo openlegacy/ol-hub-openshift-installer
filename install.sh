@@ -17,7 +17,7 @@ ASSUME_YES=false; DRY_RUN=false; PURGE=false; CMD=""; CMD_ARGS=(); NAMESPACE_OPT
 HELM_TIMEOUT=${HELM_TIMEOUT:-15m}
 SELECTED_APPS=(); INSTALLED_APPS=(); BUNDLED_DB=true
 
-for __f in ui common cluster secrets db keycloak tenant legacy carry credentials picklist menu; do
+for __f in windows ui common cluster secrets db keycloak tenant legacy carry credentials picklist menu; do
   # shellcheck source=/dev/null
   source "$ROOT/lib/$__f.sh"
 done; unset __f
@@ -111,7 +111,8 @@ require_api() {
 tools_present() {
   need oc "Download it from your cluster's web console: ? > Command line tools"
   need helm "https://helm.sh/docs/intro/install (version 4)"
-  local c; for c in jq openssl base64 curl awk gzip; do need "$c"; done
+  local c; need jq "Linux: from your package manager. macOS: brew install jq. Windows: winget install jqlang.jq, then open a new Git Bash"
+  for c in openssl base64 curl awk gzip; do need "$c"; done
   helm version --short 2>/dev/null | grep -qE '^v?([4-9]|[1-9][0-9])\.' || die "helm 4 or newer is required (this is $(helm version --short 2>/dev/null || echo unknown))"
 }
 

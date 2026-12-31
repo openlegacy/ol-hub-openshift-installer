@@ -1,2 +1,4 @@
-# The scripts run in Linux, macOS or WSL: always LF, also when the repository is cloned on Windows
+# The scripts run in Linux, macOS, Git Bash or WSL: always LF, also when the repository is cloned on Windows
 * text=auto eol=lf
+# ...except the Windows launcher, which cmd.exe reads
+*.cmd text eol=crlf
