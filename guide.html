@@ -371,16 +371,18 @@ function draw(){
  $('size').innerHTML=`<div><b>${(m/1024).toFixed(1)} GB</b>memory reserved</div><div><b>${(l/1024).toFixed(1)} GB</b>memory at most</div><div><b>${(c/1000).toFixed(2)}</b>CPU reserved</div><div><b>${v} GB</b>new volumes</div>`;
 
  // versions
- const comps=['hub','postgres',!up&&!kc&&'keycloak',...real(apps)].filter(Boolean),ck=comps.join();
+ const comps=['hub',!up&&!db&&'postgres',!up&&!kc&&'keycloak',...real(apps)].filter(Boolean),ck=comps.join();
  if($('imgs').dataset.k!==ck){$('imgs').dataset.k=ck;$('imgs').innerHTML=comps.map(k=>`<div class="img"><label for="tag-${k}"><b>${{hub:'OL-Hub',postgres:'PostgreSQL',keycloak:'Keycloak','ol-dataiq-batch':'DataIQ batch'}[k]||APPS[k][0]}</b><small>public.ecr.aws/${IMAGES[k][1]}</small></label><div class="fld"><input type="text" id="tag-${k}" data-tag="${k}" spellcheck="false"><small></small></div></div>`).join('')}
- for(const k of comps){const e=$('tag-'+k),v=S.tags[k]||'',d=IMAGES[k][2],bad=v&&!tagok(v);if(e!==document.activeElement)e.value=v||d;e.parentNode.classList.toggle('bad',!!bad);e.parentNode.classList.toggle('chg',!!v&&v!==d&&!bad);e.nextElementSibling.textContent=bad?'A tag, or sha256: and 64 characters':v&&v!==d?'Changed. The installer brings '+d:k==='ol-spec'?'Not in the public registry yet':k==='postgres'&&(up||db)?'Only its tools: checks and backup':''}
+ for(const k of comps){const e=$('tag-'+k),v=S.tags[k]||'',d=IMAGES[k][2],bad=v&&!tagok(v);if(e!==document.activeElement)e.value=v||d;e.parentNode.classList.toggle('bad',!!bad);e.parentNode.classList.toggle('chg',!!v&&v!==d&&!bad);e.nextElementSibling.textContent=bad?'A tag, or sha256: and 64 characters':v&&v!==d?'Changed. The installer brings '+d:k==='ol-spec'?'Not in the public registry yet':''}
  const rel=k=>((S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2]).match(/^\d+\.\d+\.\d+/)||[])[0];$('relwarn').hidden=!comps.includes('ol-integration')||rel('hub')===rel('ol-integration');
 
  // copy into the own registry: same name, same tag
  $('ways').hidden=$('copycmds').hidden=!reg;$('copytitle').textContent=reg?'Copy the images to your registry':'No internet in the cluster?';
  $('copytext').innerHTML=reg?'The installer then takes every image from <code>'+esc(S.reghost)+'</code>. Name and tag stay the same. With all apps it is about 5 GB. Do this before you install, and again after you change a tag. '+(up?'Do it before the maintenance window. ':'')+'The user needs the right to write there.':'Choose "Our registry" in step "Your cluster". Then this page shows the commands that copy the images to it.';
- if(reg){const rg=S.reghost.replace(/[^\w.:\/-]/g,'').replace(/\/+$/,''),rh=rg.split('/')[0],li=comps.filter(k=>k!=='ol-spec').map(k=>{const t=S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2];return IMAGES[k][1]+(t.startsWith('sha256:')?'@':':')+t}),dig=li.some(x=>x.includes('@')),list='IMAGES="\n'+li.join('\n')+'\n"',w=S.way;
-  const note=[...(dig&&w!=='inst'?['# an image given by sha256 can change its number here: copy it with the installer']:[]),...(comps.includes('ol-spec')?['# OL Spec is left out: its image is not public yet']:[])],L=list.split('\n');
+ // the installer needs the PostgreSQL image also with your own database: it checks and backs up the database with it
+ const copy=comps.includes('postgres')?comps:['hub','postgres',...comps.slice(1)];
+ if(reg){const rg=S.reghost.replace(/[^\w.:\/-]/g,'').replace(/\/+$/,''),rh=rg.split('/')[0],li=copy.filter(k=>k!=='ol-spec').map(k=>{const t=comps.includes(k)&&S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2];return IMAGES[k][1]+(t.startsWith('sha256:')?'@':':')+t}),dig=li.some(x=>x.includes('@')),list='IMAGES="\n'+li.join('\n')+'\n"',w=S.way;
+  const note=[...(dig&&w!=='inst'?['# an image given by sha256 can change its number here: copy it with the installer']:[]),...(copy!==comps?['# postgres: the installer checks your database with it. It installs no database']:[]),...(comps.includes('ol-spec')?['# OL Spec is left out: its image is not public yet']:[])],L=list.split('\n');
   blocks('copycmds',w==='inst'?[
    ['Log in to your registry',`podman login ${rh}   # or docker login`],
    ['See what it will copy','# in the folder of install.sh and install.conf','./install.sh mirror-images --dry-run'],
