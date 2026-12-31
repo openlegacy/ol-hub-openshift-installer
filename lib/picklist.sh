@@ -4,11 +4,11 @@
 #
 #      [x] = will be installed
 #    > [x] OL Integration
-#      [ ] TermIQ           needs OL Integration
+#      [ ] DataIQ batch     needs DataIQ
 #      ...
 #      7 apps will be installed
 #
-# Keys: Up/Down move, Space marks or unmarks, A marks all, N marks none, Enter accepts the list.
+# Keys: Up/Down move, Space or X marks or unmarks, A marks all, N marks none, Enter accepts the list.
 # A terminal that cannot move the cursor (TERM=dumb) gets the same list with numbers to type instead.
 
 needed_by() {   # NEEDED_BY = the apps that need app $1
@@ -120,8 +120,9 @@ pick_by_number() {
     pick_count_line
     printf '     %s\n' "$PICK_COUNT"
     ask_read ans "     Type a number to mark or unmark that app, or press Enter when the list is right: " || return 0
-    ans=$(first_number "$ans")
     [[ -n "$ans" ]] || return 0
+    ans=$(first_number "$ans")
+    [[ -n "$ans" ]] || { echo "     Please type the number in front of the app."; continue; }
     if (( ans < 1 || ans > ${#PICK_APP[@]} )); then echo "     There is no number $ans."; continue; fi
     pick_toggle "${PICK_APP[$((ans - 1))]}"
     echo
@@ -146,7 +147,7 @@ pick_apps() {
   if [[ "${TERM:-dumb}" == dumb || "${OLHUB_NUMBERED_LIST:-}" == 1 ]]; then echo; pick_by_number; return 0; fi
   case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) up="↑"; down="↓" ;; esac
   [[ "$PICK_VERB" != removed ]] || done_text="remove the marked apps"
-  printf '     %s %s move    Space mark / unmark    A all    N none    Enter %s\n\n' "$up" "$down" "$done_text"
+  printf '     %s %s move    Space or X mark / unmark    A all    N none    Enter %s\n\n' "$up" "$down" "$done_text"
   printf '\033[?1004l'
   flush_input
   pick_draw first

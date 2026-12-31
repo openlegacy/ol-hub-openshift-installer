@@ -92,9 +92,9 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | Keycloak | `openlegacy-keycloak:26.8.2` | PostgreSQL | 200m | 768 Mi / 1.5 Gi | – (in PostgreSQL) | 800 Mi | yes |
 | OL-Hub + gateway | `ol-hub:4.0.5-onprem` | PostgreSQL, Keycloak | 250m | 1 Gi / 3 Gi | – | 320 Mi | yes |
 | ol-integration | `ol-integration:4.0.5.1-onprem` | – | 250m | 1 Gi / 3 Gi | 10 Gi PVC (tenant artifacts) | 440 Mi | – |
-| ol-termiq | `ol-termiq:1.0.6-onprem` | ol-integration | 100m | 768 Mi / 2 Gi | – | 310 Mi | – |
-| ol-dataiq | `ol-dataiq:1.7.0-onprem` | ol-integration, ol-dataiq-batch | 100m | 1 Gi / 2 Gi | 5 Gi PVC | 460 Mi | – |
-| ol-dataiq-batch | `dataiq-batch:1.6.8-onprem.727b16b` | – | 100m | 512 Mi / 1.5 Gi | – | 260 Mi | yes |
+| ol-termiq | `ol-termiq:1.0.6-onprem` | – | 100m | 768 Mi / 2 Gi | – | 310 Mi | – |
+| ol-dataiq | `ol-dataiq:1.7.0-onprem` | – | 100m | 1 Gi / 2 Gi | 5 Gi PVC | 460 Mi | – |
+| ol-dataiq-batch | `dataiq-batch:1.6.8-onprem.727b16b` | ol-dataiq | 100m | 512 Mi / 1.5 Gi | – | 260 Mi | yes |
 | ol-next | `ol-next:1.11.1-onprem` | – | 100m | 768 Mi / 1.5 Gi | – (emptyDir) | 320 Mi | – |
 | ol-agent-runtime | none public: set `IMAGE_OL_AGENT_RUNTIME` | – | 100m | 512 Mi / 2 Gi | – (emptyDir) | – | – |
 | ol-spec | `olspec:1.0.1-onprem` (not in the public registry on 2026-12-27: ask OpenLegacy first) | ol-agent-runtime for AI runs (optional) | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
@@ -104,7 +104,7 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | ol-atomiq | `atomiq:4.0.1-onprem` | – | 100m | 512 Mi / 1.5 Gi | – | 360 Mi | – |
 
 Every app stores its data in the shared PostgreSQL database, and a PVC holds only local files (keys, uploads,
-workspaces). The installer adds dependencies automatically. During install and upgrade a short-lived Job runs
+workspaces). Only DataIQ batch needs another app: the installer adds DataIQ with it. During install and upgrade a short-lived Job runs
 the OL-Hub image in `migrate` mode with OL-Hub's resources.
 To change an app's sizing, edit `resources:` in `apps/<app>.yaml` and re-run.
 
@@ -124,7 +124,7 @@ The first time it asks:
 1. **Namespace** (created if missing).
 2. **Master licence**: the `.jwt` file. Copy it into this folder first and the installer finds it. No file yet? Press Enter
    and give it later, in OL-Hub or with `./install.sh activate-license <file>`.
-3. **Apps**: a list to mark, with ↑ ↓ and Space. Apps that another app needs are marked with it.
+3. **Apps**: a list to mark, with ↑ ↓ and Space or X. Marking DataIQ batch also marks DataIQ; every other app works alone.
 4. **Organization**: your company name.
 5. **Your own PostgreSQL or Keycloak?** Enter = no.
 
@@ -460,8 +460,11 @@ scales the old Deployment down and replaces it with the `ol-` one.
 | ol-coreiq | `coreiq` 80 → 8090 | `/health` | `/remotes/ol-coreiq` | – |
 | ol-atomiq | `atomiq` 80 → 8091 | `/health` | `/remotes/ol-atomiq` | – |
 
-Dependencies: `ol-termiq` and `ol-dataiq` need `ol-integration`. `ol-dataiq` and `ol-dataiq-batch` are one
-product: adding or removing one does the same with the other. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
+Dependencies: every app works alone in OL-Hub, except `ol-dataiq-batch`, which needs `ol-dataiq`: adding it adds DataIQ, and
+removing DataIQ removes it. `ol-termiq` and `ol-dataiq` use `ol-integration` when it is installed; the installer sets this up when
+you add or remove it. Without it, DataIQ keeps its connections itself and hides modules, projects and assets, and TermIQ cannot create
+projects in OL-Integration. **DataIQ has one list of connections at a time:** with `ol-integration` it shows the ones of OL-Integration, and
+connections made in DataIQ before are kept, but not shown. Without `ol-dataiq-batch`, DataIQ hides its batch pages. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
 fail. The two share the token in `ol-agent-runtime-secrets`. Who answers RBAC with `ol-integration` installed depends on the OL-Hub version: see `OL_INTEGRATION_RBAC` under
 [Configuration](#configuration).
 

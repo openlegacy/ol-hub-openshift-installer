@@ -270,8 +270,8 @@ const IC={up:'<path d="M12 19V5M6 11l6-6 6 6"/>',new:'<path d="M12 5v14M5 12h14"
 const ic=n=>`<svg viewBox="0 0 24 24">${IC[n]}</svg>`,tick='<svg viewBox="0 0 14 14"><path d="M2.500 7.500l3 3 6-7"/></svg>';
 for(const e of document.querySelectorAll('[data-i]'))e.innerHTML=ic(e.dataset.i);
 
-// name, request MiB, limit MiB, cpu m, volume GiB, needs, own address. DataIQ and its batch part are one product.
-const APPS={'ol-integration':['OL Integration',1024,3072,250,10,[]],'ol-termiq':['TermIQ',768,2048,100,0,['ol-integration']],'ol-dataiq':['DataIQ',1536,3584,200,5,['ol-integration'],1],'ol-next':['OL Next',768,1536,100,0,[]],'ol-code':['OL Code',768,2048,100,5,[],1],'ol-terminal':['OL Terminal',512,2048,100,5,[],1],'ol-coreiq':['CoreIQ',512,1536,100,0,[]],'ol-atomiq':['AtomIQ',512,1536,100,0,[]],'ol-spec':['OL Spec',768,2048,100,5,[]]};
+// name, request MiB, limit MiB, cpu m, volume GiB, needs, own address
+const APPS={'ol-integration':['OL Integration',1024,3072,250,10,[]],'ol-termiq':['TermIQ',768,2048,100,0,[]],'ol-dataiq':['DataIQ',1024,2048,100,5,[]],'ol-dataiq-batch':['DataIQ batch',512,1536,100,0,['ol-dataiq'],1],'ol-next':['OL Next',768,1536,100,0,[]],'ol-code':['OL Code',768,2048,100,5,[],1],'ol-terminal':['OL Terminal',512,2048,100,5,[],1],'ol-coreiq':['CoreIQ',512,1536,100,0,[]],'ol-atomiq':['AtomIQ',512,1536,100,0,[]],'ol-spec':['OL Spec',768,2048,100,5,[]]};
 const STEPS=[['goal','Start'],['db','PostgreSQL'],['kc','IAM Configurations'],['cluster','Your cluster'],['apps','Apps'],['images','Versions'],['prepare','Prepare'],['watch','Watch it happen'],['run','Run it'],['after','Afterwards']],LOOK=[['daily','Every day','day'],['help','Something is wrong','help'],['security','Security review','sec']];
 // component: line in install.conf, image, tag. The same as images.conf: change both together
 const IMAGES={hub:['IMAGE_HUB','openlegacy/hub/ol-hub','4.0.5-onprem'],postgres:['IMAGE_POSTGRES','docker/library/postgres','17'],keycloak:['IMAGE_KEYCLOAK','openlegacy/hub/openlegacy-keycloak','26.8.2'],
@@ -288,7 +288,7 @@ const IMAGES={hub:['IMAGE_HUB','openlegacy/hub/ol-hub','4.0.5-onprem'],postgres:
 const DEF={way:'inst',tags:{},goal:'up',db:'own',tls:'private',kc:'own',reg:'public',deny:true,quota:false,apps:['ol-integration'],ns:'ol-hub',org:'Example Bank',dbhost:'pg.example.com',kchost:'sso.example.com',reghost:'registry.example.com/mirror',done:{},seen:0};
 let S={...DEF},cur='goal',act=0,timer=0;
 try{S={...DEF,...JSON.parse(localStorage.getItem('ol-hub-guide')||'{}')}}catch(e){}
-S.apps=[...new Set(S.apps.map(a=>a==='ol-dataiq-batch'?'ol-dataiq':a))].filter(a=>APPS[a]);
+S.apps=S.apps.filter(a=>APPS[a]);
 const save=()=>{try{localStorage.setItem('ol-hub-guide',JSON.stringify(S))}catch(e){}};
 
 const DAILY=[['See if everything runs and answers','./install.sh status'],['See the version of every part that runs','./install.sh status'],['See the images and tags the installer will use','./install.sh list-images'],['Copy the images into your own registry','./install.sh mirror-images'],['See passwords and addresses, or save them in an encrypted file','./install.sh credentials'],['Add an app','./install.sh add ol-next'],['Take an app out, keep its data','./install.sh remove ol-next'],['Activate or replace the licence','./install.sh activate-license new.jwt'],['Watch the logs','./install.sh logs ol-hub'],['Restart one part, or everything','./install.sh restart ol-hub'],['Stop everything for maintenance','./install.sh stop'],['Start again','./install.sh start'],['Check Keycloak, changing nothing. Also before an upgrade','./install.sh check-keycloak'],['Apply a changed setting, or a newer version','./install.sh install'],['Give a new database password',"DB_PASSWORD='...' ./install.sh install"],['Go back to 3.x after an upgrade','./install.sh rollback-3x generated/backup-3x-<namespace>-<date>.sql.gz'],['Remove OL-Hub and the apps, keep data and passwords','./install.sh uninstall'],['See every command','./install.sh help']];
@@ -328,7 +328,6 @@ const shade=a=>a.map(x=>x.startsWith('#')?`<i>${esc(x)}</i>`:esc(x)).join('\n'),
 const code=t=>`<pre>${esc(t)}</pre>`,and=a=>a.filter(Boolean).join(' and ');
 function picked(){const s=new Set(S.apps.filter(k=>APPS[k]));if(S.goal==='up')s.add('ol-integration');for(const k of [...s])for(const x of APPS[k][5])s.add(x);return Object.keys(APPS).filter(k=>s.has(k))}
 const tagok=v=>/^(sha256:[a-f0-9]{64}|\w[\w.-]{0,127})$/.test(v);
-const real=a=>a.flatMap(k=>k==='ol-dataiq'?['ol-dataiq-batch',k]:[k]);
 
 $('tour').innerHTML=STEPS.map(([k,t])=>`<li><button type="button" data-go="${k}"><i>${tick}</i>${t}</button></li>`).join('');
 $('look').innerHTML=LOOK.map(([k,t,i])=>`<li><button type="button" data-go="${k}"><i>${ic(i)}</i>${t}</button></li>`).join('');
@@ -365,14 +364,14 @@ function draw(){
  $('s-kc').innerHTML=kc?(up?'The upgrade uses the same Keycloak, realm and users, and never changes them. <b>Before the upgrade</b>, a check names what 4.x still needs there: up to three settings. Every click is in step "Prepare".':'By hand: import one file. The installer writes it, waits, and checks the result. It never asks for administrator access to your Keycloak.'):(up?'<b>Before the upgrade: nothing to do.</b> Realm, users and passwords stay. <b>After it</b>, run <code>./install.sh sync-keycloak</code> once: it shows what 4.x needs and adds it after your yes.':'Nothing by hand: the installer sets up all of it.');
  $('tlsbox').hidden=!db;$('f-org').hidden=up;$('f-dbhost').hidden=!db||up;$('f-kchost').hidden=!kc||up;$('f-reghost').hidden=!reg;
  const nsok=/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(S.ns);$('f-ns').classList.toggle('bad',!nsok);$('h-ns').textContent=nsok?(up?'The one that 3.x runs in':'New, or empty'):'Small letters, digits and hyphens only';
- for(const k in APPS){const a=APPS[k],need=apps.filter(x=>APPS[x][5].includes(k)).map(x=>APPS[x][0]);$('d-'+k).textContent=k==='ol-integration'&&up?'Always part of the upgrade: it takes over your files':k==='ol-spec'?'Ask OpenLegacy first: its image is not public yet':need.length?'Needed by '+need.join(', '):k==='ol-dataiq'?'With DataIQ batch, always together':a[5].length?'Brings OL Integration':(a[1]/1024).toFixed(a[1]%1024?2:0)+' GB memory'}
+ for(const k in APPS){const a=APPS[k],need=apps.filter(x=>APPS[x][5].includes(k)).map(x=>APPS[x][0]);$('d-'+k).textContent=k==='ol-integration'&&up?'Always part of the upgrade: it takes over your files':k==='ol-spec'?'Ask OpenLegacy first: its image is not public yet':need.length?'Needed by '+need.join(', '):a[5].length?'Needs '+a[5].map(x=>APPS[x][0]).join(', '):(a[1]/1024).toFixed(a[1]%1024?2:0)+' GB memory'}
  let m=1024,l=3072,c=250,v=0;for(const k of apps){m+=APPS[k][1];l+=APPS[k][2];c+=APPS[k][3];v+=APPS[k][4]}
  if(!up&&!db){m+=512;l+=2048;c+=100;v+=20}if(!up&&!kc){m+=768;l+=1536;c+=200}
  $('size').innerHTML=`<div><b>${(m/1024).toFixed(1)} GB</b>memory reserved</div><div><b>${(l/1024).toFixed(1)} GB</b>memory at most</div><div><b>${(c/1000).toFixed(2)}</b>CPU reserved</div><div><b>${v} GB</b>new volumes</div>`;
 
  // versions
- const comps=['hub',!up&&!db&&'postgres',!up&&!kc&&'keycloak',...real(apps)].filter(Boolean),ck=comps.join();
- if($('imgs').dataset.k!==ck){$('imgs').dataset.k=ck;$('imgs').innerHTML=comps.map(k=>`<div class="img"><label for="tag-${k}"><b>${{hub:'OL-Hub',postgres:'PostgreSQL',keycloak:'Keycloak','ol-dataiq-batch':'DataIQ batch'}[k]||APPS[k][0]}</b><small>public.ecr.aws/${IMAGES[k][1]}</small></label><div class="fld"><input type="text" id="tag-${k}" data-tag="${k}" spellcheck="false"><small></small></div></div>`).join('')}
+ const comps=['hub',!up&&!db&&'postgres',!up&&!kc&&'keycloak',...apps].filter(Boolean),ck=comps.join();
+ if($('imgs').dataset.k!==ck){$('imgs').dataset.k=ck;$('imgs').innerHTML=comps.map(k=>`<div class="img"><label for="tag-${k}"><b>${{hub:'OL-Hub',postgres:'PostgreSQL',keycloak:'Keycloak'}[k]||APPS[k][0]}</b><small>public.ecr.aws/${IMAGES[k][1]}</small></label><div class="fld"><input type="text" id="tag-${k}" data-tag="${k}" spellcheck="false"><small></small></div></div>`).join('')}
  for(const k of comps){const e=$('tag-'+k),v=S.tags[k]||'',d=IMAGES[k][2],bad=v&&!tagok(v);if(e!==document.activeElement)e.value=v||d;e.parentNode.classList.toggle('bad',!!bad);e.parentNode.classList.toggle('chg',!!v&&v!==d&&!bad);e.nextElementSibling.textContent=bad?'A tag, or sha256: and 64 characters':v&&v!==d?'Changed. The installer brings '+d:k==='ol-spec'?'Not in the public registry yet':''}
 
  // copy into the own registry: same name, same tag
@@ -395,7 +394,7 @@ function draw(){
  for(const k of comps){const e=$('tag-'+k).closest('.img').querySelector('label small'),b='public.ecr.aws/'+IMAGES[k][1];e.innerHTML=esc(reg?b.replace('public.ecr.aws',S.reghost.replace(/\/+$/,'')):b).replace(/\//g,'/<wbr>')}
 
  // who prepares what
- const T=[],n=real(apps).length,A=[up?['adm-ns','Give the person who installs the role <code>edit</code> in the namespace 3.x runs in.']:['adm-ns','Create the namespace, and give the person who installs the role <code>edit</code> in it.'+code(`oc new-project ${N}\noc -n ${N} adm policy add-role-to-user edit <user>`)]];
+ const T=[],n=apps.length,A=[up?['adm-ns','Give the person who installs the role <code>edit</code> in the namespace 3.x runs in.']:['adm-ns','Create the namespace, and give the person who installs the role <code>edit</code> in it.'+code(`oc new-project ${N}\noc -n ${N} adm policy add-role-to-user edit <user>`)]];
  A.push(['adm-mem',`Free capacity: ${(m/1024).toFixed(1)} GB memory and ${(c/1000).toFixed(2)} CPU to reserve, one node with 4 GB free${v?`, ${v} GB of ReadWriteOnce volumes`:''}.`]);
  if(S.quota)A.push(['adm-quota',`Quota of at least ${Math.ceil(m/1024)+1} GB <code>requests.memory</code>, ${Math.ceil(l/1024)+1} GB <code>limits.memory</code>${v?` and ${v} GB <code>requests.storage</code>`:''}. If it also demands CPU limits, each container gets 1 CPU: plan ${n+2+(!up&&!db)+(!up&&!kc)} CPU.`]);
  if(S.deny){A.push(['adm-np','Inside the namespace nothing to do: the installer adds two network policies for OL-Hub. If the user may not, it writes them to a file for you.']);
@@ -408,7 +407,7 @@ function draw(){
   if(ca)B.push(['db-ca','The CA certificate of the server as a .pem file. Only the certificate, no private key.']);
   T.push(['Database team',B])}
  if(kc){const K=[];
-  const urls=own.flatMap(k=>k==='ol-dataiq'?['ol-dataiq-batch']:[k]).map(k=>`https://${k}-${N}.<apps domain of the cluster>/*`).join('\n');
+  const urls=own.map(k=>`https://${k}-${N}.<apps domain of the cluster>/*`).join('\n');
   if(up)K.push(['kc-check','<b>1. See what is missing.</b> The person who installs runs this, days before the upgrade. It changes nothing, 3.x keeps running, and it names each missing setting. Nothing missing? Then you are done.'+code(`./install.sh check-keycloak -n ${N}`)],
    ['kc-open','<b>2. Open your Keycloak.</b> Sign in to the admin console as an administrator, and choose realm <code>ol-hub</code>, the one 3.x uses. Do not make a new realm.'],
    ['kc-secret','<b>3. Only if it says "hub-client cannot sign in":</b> Clients > hub-client > tab Credentials > copy the Client secret. Do not regenerate it. The person who installs gives it in the check and in the upgrade:'+code('read -rs KEYCLOAK_CLIENT_SECRET; export KEYCLOAK_CLIENT_SECRET')+'It waits: paste the secret (you do not see it), press Enter, then:'+code(`./install.sh check-keycloak -n ${N}`)],
@@ -431,7 +430,7 @@ function draw(){
 
  // settings and commands
  // install.sh reads install.conf as shell code: only characters of host names and paths get into it
- const safe=x=>String(x).replace(/[^\w.:\/-]/g,''),F=[`NAMESPACE=${safe(N)}`,`APPS="${real(apps).join(' ')}"`];
+ const safe=x=>String(x).replace(/[^\w.:\/-]/g,''),F=[`NAMESPACE=${safe(N)}`,`APPS="${apps.join(' ')}"`];
  if(!up)F.push('','# no licence yet? delete this line, and use ./install.sh activate-license later','MASTER_LICENSE_FILE=./license.jwt',`TENANT_ORGANIZATION="${S.org.replace(/["$`\\]/g,'')}"`);
  if(db&&!up)F.push('','# your PostgreSQL',`DB_HOST=${safe(S.dbhost)}`,'DB_PORT=5432','DB_NAME=olhubdb','DB_USER=olhub',`DB_SSL=${tls}`);
  if(ca)F.push(...(up?['','# your PostgreSQL is found by itself; it needs the CA']:[]),'DB_SSL_CA_FILE=./db-ca.pem');
@@ -454,7 +453,7 @@ function draw(){
  $('afters').innerHTML=nx('ok','Check that everything answers','<p>Every part, every address, the licence. Exit code 1 means that something is wrong.</p>'+code('./install.sh status'))+
   nx('people','Sign in',up?'<p>Same address, same users, same passwords.</p>':'<p>The installer shows the address, the user <code>ol-hub</code> and its password, and offers to save all passwords in one encrypted file.</p>'+code('./install.sh credentials'))+
   (up&&!kc?nx('key','Complete the Keycloak of 3.x','<p>Once. It shows which settings 4.x needs, and adds them after your yes. Until then the Team page and changing a password can fail.</p>'+code('./install.sh sync-keycloak')):'')+
-  (own.length&&up&&kc?nx('key','Allow the apps in Keycloak',`<p>${own.map(k=>k==='ol-dataiq'?'DataIQ batch':APPS[k][0]).join(', ')}: own address, so Keycloak must allow it. The installer lists each one with the setting.</p>`+code('./install.sh check-keycloak     # changes nothing')):'')+
+  (own.length&&up&&kc?nx('key','Allow the apps in Keycloak',`<p>${own.map(k=>APPS[k][0]).join(', ')}: own address, so Keycloak must allow it. The installer lists each one with the setting.</p>`+code('./install.sh check-keycloak     # changes nothing')):'')+
   (up?nx('pin','Keep the old release',`<p>Do not uninstall the Helm release <code>hub-enterprise</code>. It still holds the address of OL-Hub${!db||!kc?', and '+and([!db&&'PostgreSQL',!kc&&'Keycloak']):''}.</p>`)+nx('undo','Know the way back',`<p>It restores the backup and starts 3.x again. Everything done since the upgrade is lost.${db||kc?' '+and([kc&&'Your Keycloak',db&&(kc?'the':'The')+' other schemas of your database'])+' stay as they are.':''}</p>`+code(`./install.sh rollback-3x generated/backup-3x-${N}-<date>.sql.gz`)):'')+
   nx('save','Back up','<p>The database, the secrets of the namespace and the volume <code>ol-integration-data</code>, together. The keys in the secrets are needed to read the data.</p>');
 

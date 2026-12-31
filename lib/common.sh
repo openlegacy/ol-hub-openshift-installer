@@ -6,7 +6,7 @@ kube() { oc "$@"; }
 
 # ---- app catalog ---------------------------------------------------------------------------------
 # App names (what APPS, add and remove take; also the Helm release names) all carry the ol- prefix.
-# Install order matters: ol-integration before the apps that call /backend, ol-dataiq-batch before ol-dataiq,
+# Install order: ol-integration before the apps that call /backend when it is there, ol-dataiq-batch before ol-dataiq,
 # ol-agent-runtime (in-cluster only, no Hub switch) before ol-spec, which posts its AI turns to it.
 # The Hub and OL-Integration ship a built-in default tenant and its admin: their migrations seed
 # auth.tenant_user_role and data_<tenant>.user_role with (tenant 4a6bfc5d..., Keycloak user 9a780e8b..., admin).
@@ -25,9 +25,10 @@ declare -A APP_OLD_NAME=(
   [ol-dataiq]=dataiq [ol-dataiq-batch]=dataiq-batch [ol-spec]=olspec
   [ol-coreiq]=coreiq [ol-atomiq]=atomiq
 )
-# DataIQ and its batch part are one product: neither is of use without the other
+# Every app works alone in OL-Hub, except the batch part of DataIQ. What TermIQ and DataIQ use of another app is
+# switched on only while that app is installed (write_global_values: integrationUrl, dataiqBatch)
 declare -A APP_DEPS=(
-  [ol-termiq]="ol-integration" [ol-dataiq]="ol-integration ol-dataiq-batch" [ol-dataiq-batch]="ol-dataiq"
+  [ol-dataiq-batch]="ol-dataiq"
 )
 # Names used before the ol- prefix (still accepted in APPS / add / remove / IMAGE_*; an install whose Helm
 # release has the old name keeps that release - Helm cannot rename one, and a second release would collide)

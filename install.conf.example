@@ -10,7 +10,7 @@ NAMESPACE=ol-hub
 # Optional apps to install, space separated. OL-Hub, PostgreSQL and Keycloak are always installed.
 # Available: ol-integration ol-termiq ol-dataiq ol-dataiq-batch ol-next ol-spec ol-code ol-terminal ol-coreiq ol-atomiq
 # (the old names termiq, dataiq, dataiq-batch, coreiq, atomiq are still accepted)
-# Apps that another app needs are added automatically (ol-termiq/ol-dataiq -> ol-integration, ol-dataiq <-> ol-dataiq-batch).
+# Every app works alone, except ol-dataiq-batch: it needs ol-dataiq, which is added automatically.
 APPS="ol-integration"
 
 # The master-licence key from OpenLegacy (a .jwt file). Empty: give it later in OL-Hub, or with

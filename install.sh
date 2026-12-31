@@ -255,7 +255,10 @@ ask_keycloak() {
 }
 
 write_global_values() {
+  local iurl="" batch=false
   mkdir -p "$GEN"
+  if in_list ol-integration "${SELECTED_APPS[@]:-}"; then iurl=http://ol-integration/backend; fi
+  if in_list ol-dataiq-batch "${SELECTED_APPS[@]:-}"; then batch=true; fi
   report_integration_rbac
   local hosts='{}' a ih ip=443 ca=""
   if [[ "$DB_SSL" == true ]]; then ca=$(db_ca); [[ -z "$ca" ]] || ca=$(openssl dgst -sha256 <<<"$ca" | sed 's/.*= *//' | cut -c1-16); fi
@@ -268,14 +271,14 @@ write_global_values() {
     --argjson hosts "$hosts" --arg dbh "$DB_HOST" --arg dbp "$DB_PORT" --arg dbn "$DB_NAME" --argjson dbs "$DB_SSL" --arg dbca "$ca" \
     --arg cpu "$(cpu_limit)" --arg img "$IMAGE_HUB" \
     --arg sc "$STORAGE_CLASS" --arg ps "$IMAGE_PULL_SECRET" --arg rbac "$(integration_rbac)" \
-    --arg crbac "$(coreiq_rbac)" '{global:{
+    --arg crbac "$(coreiq_rbac)" --arg iurl "$iurl" --argjson batch "$batch" '{global:{
       namespace:$ns, appsDomain:$dom, hubHost:$hub, keycloakHost:$kc, appHosts:$hosts,
       hubInternal:"http://ol-hub",
       keycloakOrigin:$ko, keycloakPublic:($ko+"/auth"), issuer:($ko+"/auth/realms/ol-hub"),
       keycloakInternalOrigin:$ki, keycloakInternal:($ki+"/auth"), keycloakInternalHost:$kih, keycloakInternalPort:$kip,
       db:{host:$dbh, port:$dbp, name:$dbn, ssl:$dbs, caHash:$dbca, caConfigMap:(if $dbca=="" then "" else "ol-db-ca" end)},
       dbSecret:"ol-db", hubSecret:"ol-hub-secrets", keycloakAdminSecret:"ol-keycloak-admin",
-      cpuLimit:$cpu, hubImage:$img, storageClass:$sc, imagePullSecret:$ps, integrationRbac:$rbac, coreiqRbac:$crbac}}' > "$GLOBAL"
+      cpuLimit:$cpu, hubImage:$img, storageClass:$sc, imagePullSecret:$ps, integrationRbac:$rbac, coreiqRbac:$crbac, integrationUrl:$iurl, dataiqBatch:$batch}}' > "$GLOBAL"
 }
 
 # A run that was cut off (connection lost, killed) can leave a release "pending", and Helm then refuses every later
@@ -482,6 +485,7 @@ show_plan() {
   fi
   echo
   app_checklist "${SELECTED_APPS[*]}"
+  in_list ol-integration "${INSTALLED_APPS[@]:-}" || ! in_list ol-integration "${SELECTED_APPS[@]:-}" || dataiq_connections_note ol-integration
   echo
 }
 
@@ -645,6 +649,25 @@ coreiq_follow_integration() {
   install_app ol-coreiq
 }
 
+# DataIQ reads its connections from OL-Integration when that is installed, and from its own store when it is not
+dataiq_connections_note() {   # dataiq_connections_note <apps that are added or removed>
+  in_list ol-integration "$@" && in_list ol-dataiq "${SELECTED_APPS[@]:-}" && in_list ol-dataiq "${INSTALLED_APPS[@]:-}" || return 0
+  if in_list ol-integration "${SELECTED_APPS[@]}"; then
+    warn "DataIQ will show the connections of OL Integration. Connections made in DataIQ before are kept, but not shown: create the ones you still need again"
+  else warn "DataIQ will keep its connections itself. The connections of OL Integration are not shown in it any more"; fi
+}
+
+# TermIQ and DataIQ get the address of OL-Integration, and DataIQ that of its batch part, only while those are
+# installed: adding or removing one re-renders the installed apps that use it.
+apps_follow() {   # apps_follow <apps that are added or removed>
+  local a users=()
+  if in_list ol-integration "$@"; then users+=(ol-termiq ol-dataiq); elif in_list ol-dataiq-batch "$@"; then users+=(ol-dataiq); fi
+  for a in "${users[@]}"; do
+    in_list "$a" "${SELECTED_APPS[@]:-}" && in_list "$a" "${INSTALLED_APPS[@]:-}" || continue
+    install_app "$a"
+  done
+}
+
 # Add apps to an existing install: secrets, the apps (+ dependencies), redirect URIs, Hub switches.
 # Postgres / Keycloak / the Hub are not reinstalled.
 do_add() {
@@ -661,6 +684,7 @@ do_add() {
   info "Namespace:  $NAMESPACE"
   info "New:        $(app_names "${new[*]}")"
   info "Installed:  $(app_names "${INSTALLED_APPS[*]}")"
+  dataiq_connections_note "${new[@]}"
   [[ "$DRY_RUN" == true ]] || spin "asking the cluster whether it accepts the install" check_cluster_rules || exit 1
   confirm "Proceed?" || stop_here
   [[ "$DRY_RUN" == true ]] || { CHECKED_IMAGES=true; spin "getting the images" check_images $(for a in "${new[@]}"; do app_image "$a"; done) || exit 1; }
@@ -676,6 +700,7 @@ do_add() {
   step "Show the apps in OL-Hub"
   hub_switch
   if in_list ol-integration "${new[@]}"; then coreiq_follow_integration; fi   # after the switch: OL-Hub answers it only now
+  apps_follow "${new[@]}"
   [[ "$DRY_RUN" != true ]] || return 0
   if [[ "$CONF_EXISTS" == true ]]; then set_conf APPS "${SELECTED_APPS[*]}"; fi
   psql_pod_down
@@ -692,10 +717,8 @@ do_remove() {
   local a d keep=() i rel
   for i in "${!CMD_ARGS[@]}"; do CMD_ARGS[i]=$(canonical_app "${CMD_ARGS[$i]}"); done
   for a in "${CMD_ARGS[@]}"; do in_list "$a" "${INSTALLED_APPS[@]}" || die "'$a' is not installed in $NAMESPACE (installed: ${INSTALLED_APPS[*]:-none})"; done
-  for a in "ol-dataiq ol-dataiq-batch" "ol-dataiq-batch ol-dataiq"; do      # one product: they go together
-    d=${a#* }; a=${a% *}
-    if in_list "$a" "${CMD_ARGS[@]}" && in_list "$d" "${INSTALLED_APPS[@]}" && ! in_list "$d" "${CMD_ARGS[@]}"; then CMD_ARGS+=("$d"); fi
-  done
+  # DataIQ takes its batch part along: that is of no use without it
+  if in_list ol-dataiq "${CMD_ARGS[@]}" && in_list ol-dataiq-batch "${INSTALLED_APPS[@]}" && ! in_list ol-dataiq-batch "${CMD_ARGS[@]}"; then CMD_ARGS+=(ol-dataiq-batch); fi
   for a in "${INSTALLED_APPS[@]}"; do in_list "$a" "${CMD_ARGS[@]}" || keep+=("$a"); done
   for a in "${keep[@]}"; do
     for d in ${APP_DEPS[$a]:-}; do
@@ -706,12 +729,14 @@ do_remove() {
   info "Namespace:  $NAMESPACE"
   info "Removing:   $(app_names "${CMD_ARGS[*]}")$([[ "$PURGE" != true ]] || echo " and ALL their data")"
   info "Keeping:    $(app_names "${keep[*]}")"
-  confirm "Proceed?" || stop_here
   SELECTED_APPS=("${keep[@]}")
+  dataiq_connections_note "${CMD_ARGS[@]}"
+  confirm "Proceed?" || stop_here
   write_global_values
   section "Take the apps out of OL-Hub"
   # before the switch: OL-Hub stops answering CoreIQ with it
   if in_list ol-integration "${CMD_ARGS[@]}"; then coreiq_follow_integration; fi
+  apps_follow "${CMD_ARGS[@]}"
   local hub_before=""
   if [[ "$DRY_RUN" != true ]] && in_list ol-coreiq "${CMD_ARGS[@]}"; then
     hub_before=$(hub_pod_template)

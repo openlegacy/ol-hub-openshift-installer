@@ -17,9 +17,9 @@ env:
   AUTH_DOMAIN: "{{ .Values.global.keycloakOrigin }}"
   OL_MCP_OAUTH_BASE_URL: "https://{{ .Values.global.hubHost }}/termiq-backend"   # MCP through the Hub gateway
   BACKOFFICE_SERVICE_URL: "{{ .Values.global.hubInternal }}/backoffice"
-  # OL-Integration, not the Hub (the Hub JVM answers /backend with 501)
-  BACKEND_SERVICE_URL: http://ol-integration/backend
-  OL_INTEGRATION_BASE_URL: http://ol-integration/backend
+  # OL-Integration, not the Hub (the Hub JVM answers /backend with 501). Unset while it is not installed
+  BACKEND_SERVICE_URL: "{{ .Values.global.integrationUrl }}"
+  OL_INTEGRATION_BASE_URL: "{{ .Values.global.integrationUrl }}"
   OL_AUTH_SERVICE_INTERNAL_URL: "{{ .Values.global.hubInternal }}"
   OL_AUTH_SERVICE_INTERNAL_PORT: "9095"
   OL_AI_ENABLED_KEY: "false"
