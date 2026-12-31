@@ -230,6 +230,7 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 <section class="step" data-step="images"><h1>Which versions?</h1><p class="lead">These are the image tags this installer uses. Keep them, unless OpenLegacy gives you another tag.</p>
 <div class="imgs" id="imgs"></div>
 <div class="why warn" id="relwarn" hidden><p>Use OL-Hub and OL Integration of the same release.</p></div>
+<div class="code"><header>These versions in install.conf<button type="button" data-copy="tags">Copy</button></header><pre id="tags"></pre></div>
 <div id="copybox"><h2 id="copytitle"></h2><p id="copytext"></p>
 <fieldset id="ways"><legend hidden>How to copy</legend><div class="cards">
 <label class="pick"><input type="radio" name="way" id="way-inst" value="inst"><b>With the installer</b><span>Uses oc. Tries again when the public registry is busy. Needs install.conf</span></label>
@@ -239,7 +240,7 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 <h2>See and change tags</h2>
 <div class="code"><header>See the tags on your side</header><pre>./install.sh list-images   <i># what this installer will use</i>
 ./install.sh status        <i># what runs now</i></pre></div>
-<p>To change a tag later, put the line in <code>install.conf</code> and run <code>./install.sh install</code> again. Delete the line to go back to the installer's own tag, for example when you get a newer installer. An older OL-Hub or Keycloak than the one that runs is refused, because their databases cannot go back.</p>
+<p>To change a tag later, take the <code>#</code> away from its line in <code>install.conf</code>, change the tag, and run <code>./install.sh install</code> again: its plan shows the version that runs and the new one. Put the <code>#</code> back to use the installer's own tag, for example when you get a newer installer. An older OL-Hub or Keycloak than the one that runs is refused, because their databases cannot go back.</p>
 </section>
 
 <section class="step" data-step="prepare"><h1>Who prepares what?</h1><p class="lead">Send each team its list. The installer checks these points too, and says what is missing before it changes anything.</p><div id="teams"></div></section>
@@ -270,7 +271,7 @@ const ic=n=>`<svg viewBox="0 0 24 24">${IC[n]}</svg>`,tick='<svg viewBox="0 0 14
 for(const e of document.querySelectorAll('[data-i]'))e.innerHTML=ic(e.dataset.i);
 
 // name, request MiB, limit MiB, cpu m, volume GiB, needs, own address. DataIQ and its batch part are one product.
-const APPS={'ol-integration':['OL Integration',1024,3072,250,10,[]],'ol-termiq':['TermIQ',768,2048,100,0,['ol-integration']],'ol-dataiq':['DataIQ',1536,3584,200,5,['ol-integration'],1],'ol-appiq':['AppIQ',768,2048,100,0,['ol-integration']],'ol-next':['OL Next',768,1536,100,0,[]],'ol-code':['OL Code',768,2048,100,5,[],1],'ol-terminal':['OL Terminal',512,2048,100,5,[],1],'ol-coreiq':['CoreIQ',512,1536,100,0,[]],'ol-atomiq':['AtomIQ',512,1536,100,0,[]],'ol-spec':['OL Spec',768,2048,100,5,[]]};
+const APPS={'ol-integration':['OL Integration',1024,3072,250,10,[]],'ol-termiq':['TermIQ',768,2048,100,0,['ol-integration']],'ol-dataiq':['DataIQ',1536,3584,200,5,['ol-integration'],1],'ol-next':['OL Next',768,1536,100,0,[]],'ol-code':['OL Code',768,2048,100,5,[],1],'ol-terminal':['OL Terminal',512,2048,100,5,[],1],'ol-coreiq':['CoreIQ',512,1536,100,0,[]],'ol-atomiq':['AtomIQ',512,1536,100,0,[]],'ol-spec':['OL Spec',768,2048,100,5,[]]};
 const STEPS=[['goal','Start'],['db','PostgreSQL'],['kc','IAM Configurations'],['cluster','Your cluster'],['apps','Apps'],['images','Versions'],['prepare','Prepare'],['watch','Watch it happen'],['run','Run it'],['after','Afterwards']],LOOK=[['daily','Every day','day'],['help','Something is wrong','help'],['security','Security review','sec']];
 // component: line in install.conf, image, tag. The same as images.conf: change both together
 const IMAGES={hub:['IMAGE_HUB','openlegacy/hub/ol-hub','4.0.5-onprem'],postgres:['IMAGE_POSTGRES','docker/library/postgres','17'],keycloak:['IMAGE_KEYCLOAK','openlegacy/hub/openlegacy-keycloak','26.8.2'],
@@ -278,7 +279,6 @@ const IMAGES={hub:['IMAGE_HUB','openlegacy/hub/ol-hub','4.0.5-onprem'],postgres:
  'ol-termiq':['IMAGE_OL_TERMIQ','openlegacy/hub/ol-termiq','1.0.6-onprem'],
  'ol-dataiq':['IMAGE_OL_DATAIQ','openlegacy/hub/ol-dataiq','1.7.0-onprem'],
  'ol-dataiq-batch':['IMAGE_OL_DATAIQ_BATCH','openlegacy/hub/dataiq-batch','1.6.8-onprem.727b16b'],
- 'ol-appiq':['IMAGE_OL_APPIQ','openlegacy/hub/appiq','1.3.7-onprem-embedded-fix'],
  'ol-next':['IMAGE_OL_NEXT','openlegacy/hub/ol-next','1.11.1-onprem'],
  'ol-code':['IMAGE_OL_CODE','openlegacy/hub/ol-code','3.0.55-onprem'],
  'ol-terminal':['IMAGE_OL_TERMINAL','openlegacy/hub/ol-terminal','2.0.34-onprem'],
@@ -326,7 +326,7 @@ const SEC=[
 // one block per thing to paste: a command that asks for a password would swallow the lines pasted after it
 const shade=a=>a.map(x=>x.startsWith('#')?`<i>${esc(x)}</i>`:esc(x)).join('\n'),blocks=(id,a)=>{$(id).innerHTML=a.map(([t,...l],i)=>`<div class="code"><header><span>${a.length>1?i+1+'. ':''}${esc(t)}</span><button type="button" data-copy="${id}-${i}">Copy</button></header><pre id="${id}-${i}">${shade(l)}</pre></div>`).join('')};
 const code=t=>`<pre>${esc(t)}</pre>`,and=a=>a.filter(Boolean).join(' and ');
-function picked(){const s=new Set(S.apps);if(S.goal==='up')s.add('ol-integration');for(const k of [...s])for(const x of APPS[k][5])s.add(x);return Object.keys(APPS).filter(k=>s.has(k))}
+function picked(){const s=new Set(S.apps.filter(k=>APPS[k]));if(S.goal==='up')s.add('ol-integration');for(const k of [...s])for(const x of APPS[k][5])s.add(x);return Object.keys(APPS).filter(k=>s.has(k))}
 const tagok=v=>/^(sha256:[a-f0-9]{64}|\w[\w.-]{0,127})$/.test(v);
 const real=a=>a.flatMap(k=>k==='ol-dataiq'?['ol-dataiq-batch',k]:[k]);
 
@@ -436,8 +436,9 @@ function draw(){
  if(ca)F.push(...(up?['','# your PostgreSQL is found by itself; it needs the CA']:[]),'DB_SSL_CA_FILE=./db-ca.pem');
  if(kc&&!up)F.push('','# your Keycloak',`KEYCLOAK_URL=https://${safe(S.kchost).replace(/\/(auth\/?)?$/,'')}/auth`);
  if(reg)F.push('','# your registry',`IMAGE_REGISTRY=${safe(S.reghost)}`,'IMAGE_PULL_SECRET=openlegacy-pull');
- const own_tags=comps.filter(k=>S.tags[k]&&tagok(S.tags[k])&&S.tags[k]!==IMAGES[k][2]);
- if(own_tags.length)F.push('','# other versions than the installer brings',...own_tags.map(k=>`${IMAGES[k][0]}=public.ecr.aws/${IMAGES[k][1]}${S.tags[k].startsWith('sha256:')?'@':':'}${S.tags[k]}`));
+ // every version is listed; only a changed one is a setting, so a newer installer still brings its own tags
+ const T_=comps.map(k=>{const t=S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2];return `${t===IMAGES[k][2]?'#':''}${IMAGES[k][0]}=public.ecr.aws/${IMAGES[k][1]}${t.startsWith('sha256:')?'@':':'}${t}`});
+ F.push('',...(T_.some(x=>x[0]!=='#')?['# versions: with # = the one this installer brings, without # = your change']:['# versions this installer brings. To change one: take the # away and change the tag']),...T_);$('tags').innerHTML=shade(T_);
  const X=[['Log in to the cluster','# web console: your name > Copy login command','oc login https://api.<cluster>:6443']],rh0=safe(S.reghost).split('/')[0];
  if(reg)X.push(['Log in to your registry',`podman login ${rh0}   # or docker login`],['Copy the images to it','# other ways: step "Versions"','./install.sh mirror-images'],
   ['The pull secret, if your registry asks for a password',`read -rs -p "Registry password: " P; oc -n ${safe(N)} create secret docker-registry openlegacy-pull --docker-server=${rh0} --docker-username=<user> --docker-password="$P"; unset P`]);

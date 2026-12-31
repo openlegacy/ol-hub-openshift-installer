@@ -16,23 +16,23 @@ DEFAULT_TENANT_ID=4a6bfc5d-3bae-45a3-99b9-d1e255875adb
 HUB_ADMIN_ID=9a780e8b-ba98-4f0c-8424-4e4cc27b1f67
 HUB_ADMIN_USER=ol-hub
 
-APP_ORDER=(ol-integration ol-dataiq-batch ol-termiq ol-dataiq ol-appiq ol-next ol-agent-runtime ol-spec ol-code ol-terminal ol-coreiq ol-atomiq)
+APP_ORDER=(ol-integration ol-dataiq-batch ol-termiq ol-dataiq ol-next ol-agent-runtime ol-spec ol-code ol-terminal ol-coreiq ol-atomiq)
 
 # Deployment, pod label and Route are named after the app (= values "name:" in apps/<app>.yaml).
 # Apps whose objects had another name before the ol- prefix: the Service ("serviceName:" - the gateway and
 # other apps address it), <name>-secrets and the <name>-data PVC of an existing install keep that name.
 declare -A APP_OLD_NAME=(
-  [ol-dataiq]=dataiq [ol-dataiq-batch]=dataiq-batch [ol-appiq]=appiq [ol-spec]=olspec
+  [ol-dataiq]=dataiq [ol-dataiq-batch]=dataiq-batch [ol-spec]=olspec
   [ol-coreiq]=coreiq [ol-atomiq]=atomiq
 )
 # DataIQ and its batch part are one product: neither is of use without the other
 declare -A APP_DEPS=(
-  [ol-termiq]="ol-integration" [ol-dataiq]="ol-integration ol-dataiq-batch" [ol-dataiq-batch]="ol-dataiq" [ol-appiq]="ol-integration"
+  [ol-termiq]="ol-integration" [ol-dataiq]="ol-integration ol-dataiq-batch" [ol-dataiq-batch]="ol-dataiq"
 )
 # Names used before the ol- prefix (still accepted in APPS / add / remove / IMAGE_*; an install whose Helm
 # release has the old name keeps that release - Helm cannot rename one, and a second release would collide)
 declare -A APP_ALIAS=(
-  [ol-termiq]=termiq [ol-dataiq]=dataiq [ol-dataiq-batch]=dataiq-batch [ol-appiq]=appiq
+  [ol-termiq]=termiq [ol-dataiq]=dataiq [ol-dataiq-batch]=dataiq-batch
   [ol-coreiq]=coreiq [ol-atomiq]=atomiq
 )
 declare -A APP_FROM_ALIAS=()
@@ -40,7 +40,7 @@ for __a in "${!APP_ALIAS[@]}"; do APP_FROM_ALIAS[${APP_ALIAS[$__a]}]=$__a; done;
 # Apps with their own public Route (standalone page / browser link) - hub-spa must allow them
 APPS_WITH_ROUTE=(ol-code ol-terminal ol-dataiq-batch)
 # Apps the Hub switches on in its shell/gateway (ol-hub chart "apps.<name>")
-APPS_IN_HUB=(ol-integration ol-termiq ol-dataiq ol-appiq ol-next ol-spec ol-code ol-terminal ol-coreiq ol-atomiq)
+APPS_IN_HUB=(ol-integration ol-termiq ol-dataiq ol-next ol-spec ol-code ol-terminal ol-coreiq ol-atomiq)
 # Apps that got a volume after their first release: the paths (= their persistence.mounts in apps/<app>.yaml)
 # that an older install keeps in the container and lib/carry.sh moves onto the new volume once
 declare -A APP_CARRY=(
@@ -57,7 +57,6 @@ app_name() {
     ol-dataiq-batch)  echo "DataIQ batch" ;;
     ol-termiq)        echo "TermIQ" ;;
     ol-dataiq)        echo "DataIQ" ;;
-    ol-appiq)         echo "AppIQ" ;;
     ol-next)          echo "OL Next" ;;
     ol-agent-runtime) echo "Agent runtime" ;;
     ol-spec)          echo "OL Spec" ;;
@@ -74,13 +73,24 @@ app_names() { local a out=""; for a in $1; do out="${out:+$out, }$(app_name "$a"
 installable_apps() { local a out=""; for a in "${APP_ORDER[@]}"; do [[ -z "$(app_image "$a")" ]] || out="$out $a"; done; trim "$out"; }
 
 # Every app on its own row, [x] for the ones that will be installed
+# "4.0.6-onprem   (now 4.0.5-onprem; set in install.conf, this installer brings 4.0.5-onprem)"
+declare -A BROUGHT=()   # the images of images.conf, by variable
+version_note() {   # version_note <component> <image>
+  local v new now="" own note=""; new=$(image_tag "$2")
+  if in_list "$1" hub keycloak postgres "${INSTALLED_APPS[@]}"; then now=$(running_image "$1"); now=${now:+$(image_tag "$now")}; fi
+  v=$(image_var "$1"); own=${BROUGHT[$v]:-}; own=${own:+$(image_tag "$own")}
+  [[ -z "$now" || "$now" == "$new" ]] || note="now $now"
+  [[ "$own" == "$new" ]] || note="${note:+$note; }set in $(basename "$CONF_FILE")${own:+, this installer brings $own}"
+  echo "$new${note:+   ($note)}"
+}
 app_checklist() {   # app_checklist "<chosen apps>"
   local a mark
   printf '     Apps   ([x] = will be installed)\n'
   for a in $(installable_apps); do
     # shellcheck disable=SC2086
     mark="[ ]"; if in_list "$a" $1; then mark="[x]"; fi
-    printf '       %s %s\n' "$mark" "$(app_name "$a")"
+    if [[ "$mark" == "[x]" ]]; then printf '       %s %-15s %s\n' "$mark" "$(app_name "$a")" "$(version_note "$a" "$(app_image "$a")")"
+    else printf '       %s %s\n' "$mark" "$(app_name "$a")"; fi
   done
 }
 
@@ -184,6 +194,7 @@ safe_text() { [[ "$1" != *[\"\'\$\\\`]* ]]; }   # a value that goes into install
 load_config() {
   # shellcheck source=/dev/null
   source "$ROOT/images.conf"
+  BROUGHT=(); local b; for b in ${!IMAGE_@}; do BROUGHT[$b]=${!b}; done      # before install.conf changes any of them
   CONF_EXISTS=false
   # given for this run (DB_PASSWORD=... ./install.sh): it wins over install.conf, also over an empty line there
   local v; local -A given=()

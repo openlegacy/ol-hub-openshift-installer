@@ -19,7 +19,7 @@ oc login https://api.<cluster>:6443      # copy the command from the web console
 | Keycloak 26.8 | `hub-enterprise-keycloak`, realm `ol-hub` (clients `hub-spa`, `hub-client`). Or [your own](#your-own-keycloak) |
 | OL-Hub 4 | `ol-hub`, with the embedded multi-app gateway (one pod: nginx 8080 → OL-Hub JVM) |
 
-Optional apps: `ol-integration`, `ol-termiq`, `ol-dataiq` (+ `ol-dataiq-batch`), `ol-appiq`, `ol-next`,
+Optional apps: `ol-integration`, `ol-termiq`, `ol-dataiq` (+ `ol-dataiq-batch`), `ol-next`,
 `ol-spec` (+ `ol-agent-runtime` for its AI), `ol-code`, `ol-terminal`, `ol-coreiq`, `ol-atomiq`.
 
 Contents: [Requirements](#requirements) · [How to install](#how-to-install) · [Upgrade from 3.x](#upgrade-from-3x) ·
@@ -95,7 +95,6 @@ use. A fresh install needs under 100 MB, and the 20 GiB volume is the starting s
 | ol-termiq | `ol-termiq:1.0.6-onprem` | ol-integration | 100m | 768 Mi / 2 Gi | – | 310 Mi | – |
 | ol-dataiq | `ol-dataiq:1.7.0-onprem` | ol-integration, ol-dataiq-batch | 100m | 1 Gi / 2 Gi | 5 Gi PVC | 460 Mi | – |
 | ol-dataiq-batch | `dataiq-batch:1.6.8-onprem.727b16b` | – | 100m | 512 Mi / 1.5 Gi | – | 260 Mi | yes |
-| ol-appiq | `appiq:1.3.7-onprem-embedded-fix` | ol-integration | 100m | 768 Mi / 2 Gi | – | 390 Mi | – |
 | ol-next | `ol-next:1.11.1-onprem` | – | 100m | 768 Mi / 1.5 Gi | – (emptyDir) | 320 Mi | – |
 | ol-agent-runtime | none public: set `IMAGE_OL_AGENT_RUNTIME` | – | 100m | 512 Mi / 2 Gi | – (emptyDir) | – | – |
 | ol-spec | `olspec:1.0.1-onprem` (not in the public registry on 2026-12-27: ask OpenLegacy first) | ol-agent-runtime for AI runs (optional) | 100m | 768 Mi / 2 Gi | 5 Gi PVC | 390 Mi | – |
@@ -427,9 +426,12 @@ manifests. `HELM_TIMEOUT=30m ./install.sh install` for slow nodes (default 15m p
 - **Go back to the installer's tag:** delete the line. Do that when you get a newer installer, or the old tag stays.
 - OL-Hub and OL-Integration must be of the same release. An older OL-Hub or Keycloak than the one that runs is refused.
 
+The plan at the start of `./install.sh install` shows the version of OL-Hub, Keycloak and every app: the one that runs now
+when it changes, and the installer's own one when `install.conf` sets another.
+
 `IMAGE_PULL_POLICY=Always` by default, because tags are re-pushed under the same name.
 
-**Old names:** `termiq`, `dataiq`, `dataiq-batch`, `appiq`, `coreiq`, `atomiq` and the old `IMAGE_TERMIQ`-style
+**Old names:** `termiq`, `dataiq`, `dataiq-batch`, `coreiq`, `atomiq` and the old `IMAGE_TERMIQ`-style
 variables are still accepted. Deployments, pods and Routes are named after the app (`ol-coreiq-…`).
 Services keep their old names (`coreiq`, `olspec`, `dataiq-service`…) because the OL-Hub gateway and the
 other apps address them. Secrets keep their old names too (`coreiq-secrets`…). An install made before the
@@ -446,7 +448,6 @@ scales the old Deployment down and replaces it with the `ol-` one.
 | ol-termiq | `ol-termiq` 80 → 8094 | `/health` | `/remotes/termiq` | – |
 | ol-dataiq | `dataiq-service` 80 → 9092 | `/health` | `/remotes/dataiq` | – |
 | ol-dataiq-batch | `dataiq-batch` 80 → 8089 | `/actuator/health` | – | yes ("View job" link) |
-| ol-appiq | `appiq` 80 → 8095 | `/health` | `/remotes/appiq` | – |
 | ol-next | `ol-next` 80/8080 → 8080 | `/api` | `/remotes/ol-next` | – |
 | ol-agent-runtime | `ol-agent-runtime` 3230 → 3230 | `/healthz` | – (in-cluster only) | – |
 | ol-spec | `olspec` 80 → 3008 | `/health` | `/remotes/olspec` | – |
@@ -455,7 +456,7 @@ scales the old Deployment down and replaces it with the `ol-` one.
 | ol-coreiq | `coreiq` 80 → 8090 | `/health` | `/remotes/ol-coreiq` | – |
 | ol-atomiq | `atomiq` 80 → 8091 | `/health` | `/remotes/ol-atomiq` | – |
 
-Dependencies: `ol-termiq`, `ol-dataiq` and `ol-appiq` need `ol-integration`. `ol-dataiq` and `ol-dataiq-batch` are one
+Dependencies: `ol-termiq` and `ol-dataiq` need `ol-integration`. `ol-dataiq` and `ol-dataiq-batch` are one
 product: adding or removing one does the same with the other. `ol-spec` runs its AI turns on `ol-agent-runtime`: without it OL-Spec starts, but AI runs
 fail. The two share the token in `ol-agent-runtime-secrets`. Who answers RBAC with `ol-integration` installed depends on the OL-Hub version: see `OL_INTEGRATION_RBAC` under
 [Configuration](#configuration).

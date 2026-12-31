@@ -61,7 +61,6 @@ apps:
   ol-integration: false
   ol-termiq: false
   ol-dataiq: false
-  ol-appiq: false
   ol-next: false
   ol-spec: false
   ol-code: false
@@ -92,10 +91,6 @@ integrations:
     DATAIQ_URL: /remotes/dataiq
     DATAIQ_HOST: "dataiq-service.{{ .Release.Namespace }}.svc.cluster.local"
     DATAIQ_PORT: "80"
-  ol-appiq:
-    APPIQ_URL: /remotes/appiq
-    APPIQ_HOST: "appiq.{{ .Release.Namespace }}.svc.cluster.local"
-    APPIQ_PORT: "80"
   ol-next:
     OL_NEXT_URL: /remotes/ol-next
     OL_NEXT_HOST: "ol-next.{{ .Release.Namespace }}.svc.cluster.local"

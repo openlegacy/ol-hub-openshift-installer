@@ -454,11 +454,12 @@ show_plan() {
   section "Plan"
   info "Cluster:    $(oc whoami --show-server 2>/dev/null || echo '(dry run)')  as $(oc whoami 2>/dev/null || echo '-')"
   info "Namespace:  $NAMESPACE$(oc get namespace "$NAMESPACE" >/dev/null 2>&1 || echo ' (will be created)')"
-  info "OL-Hub:     https://$HUB_HOST  (version $(image_tag "$IMAGE_HUB"))"
+  info "OL-Hub:     https://$HUB_HOST"
+  info "Version:    $(version_note hub "$IMAGE_HUB")"
   case $KC_MODE in
     external) info "Keycloak:   $KC_PUBLIC (your own, nothing is changed there)" ;;
     existing) info "Keycloak:   $KC_PUBLIC (from 3.x, $([[ "$KC_MANAGED" == true ]] && echo 'KEYCLOAK_MANAGE=true: missing settings are added' || echo 'stays as it is'))" ;;
-    *)        info "Keycloak:   $KC_PUBLIC (in the namespace)" ;;
+    *)        info "Keycloak:   $KC_PUBLIC (in the namespace)"; info "            version $(version_note keycloak "$IMAGE_KEYCLOAK")" ;;
   esac
   if [[ "$BUNDLED_DB" == true ]]; then info "Database:   PostgreSQL in the namespace$([[ "$LEGACY_POSTGRES" != true ]] || echo ' (from 3.x, stays as it is)')"
   else info "Database:   $DB_HOST:$DB_PORT/$DB_NAME (your own$([[ "$DB_SSL" != true ]] || echo ', encrypted'))"; fi
@@ -833,7 +834,7 @@ do_logs() {
 
 hub_remote_path() {
   case $1 in
-    ol-termiq) echo /remotes/termiq ;;   ol-dataiq) echo /remotes/dataiq ;;  ol-appiq) echo /remotes/appiq ;;
+    ol-termiq) echo /remotes/termiq ;;   ol-dataiq) echo /remotes/dataiq ;;
     ol-next) echo /remotes/ol-next ;;    ol-spec) echo /remotes/olspec ;;    ol-code) echo /remotes/olcode ;;
     ol-coreiq) echo /remotes/ol-coreiq ;; ol-atomiq) echo /remotes/ol-atomiq ;;
   esac
