@@ -9,7 +9,10 @@
 #      7 apps will be installed
 #
 # Keys: Up/Down move, Space or X marks or unmarks, A marks all, N marks none, Enter accepts the list.
+# An app that is not a choice (pick_apps, 5th argument) is shown without the brackets, with the reason, and stays marked.
 # A terminal that cannot move the cursor (TERM=dumb) gets the same list with numbers to type instead.
+
+PICK_FIXED=""; PICK_FIXED_NOTE=""
 
 needed_by() {   # NEEDED_BY = the apps that need app $1
   local a; NEEDED_BY=""
@@ -35,6 +38,7 @@ pick_set() {   # pick_set <app> on|off
         if [[ "$PICK_MODE" == add ]]; then next="$next ${APP_DEPS[$a]:-}"; else needed_by "$a"; next="$next $NEEDED_BY"; fi
       else
         in_list "$a" $PICKED || continue
+        [[ "$a" != "$PICK_FIXED" ]] || continue
         keep=""
         for d in $PICKED; do [[ "$d" == "$a" ]] || keep="$keep $d"; done
         PICKED=$keep
@@ -59,11 +63,16 @@ pick_count_line() {   # -> PICK_COUNT
 }
 
 # shellcheck disable=SC2086
+pick_mark() {   # pick_mark <app> -> mark
+  mark="[ ]"; if in_list "$1" $PICKED; then mark="[x]"; fi
+  [[ "$1" != "$PICK_FIXED" ]] || mark=" x "
+}
+
 pick_draw() {   # pick_draw first|again|final
   local i mark
   [[ "$1" == first ]] || printf '\033[%dA' "$PICK_LINES"
   for i in "${!PICK_APP[@]}"; do
-    mark="[ ]"; if in_list "${PICK_APP[$i]}" $PICKED; then mark="[x]"; fi
+    pick_mark "${PICK_APP[$i]}"
     if [[ "$1" != final && $i -eq $PICK_CUR ]]; then
       printf '\r\033[K     %s>%s %s %s%-16s%s %s\n' "$C_ORANGE$C_BOLD" "$C_RESET" "$mark" "$C_BOLD" "${PICK_NAME[$i]}" "$C_RESET" "${PICK_NOTE[$i]}"
     else
@@ -114,7 +123,7 @@ pick_by_number() {
   local i mark ans
   while :; do
     for i in "${!PICK_APP[@]}"; do
-      mark="[ ]"; if in_list "${PICK_APP[$i]}" $PICKED; then mark="[x]"; fi
+      pick_mark "${PICK_APP[$i]}"
       printf '     %2d %s %-16s %s\n' $((i + 1)) "$mark" "${PICK_NAME[$i]}" "${PICK_NOTE[$i]}"
     done
     pick_count_line
@@ -124,23 +133,25 @@ pick_by_number() {
     ans=$(first_number "$ans")
     [[ -n "$ans" ]] || { echo "     Please type the number in front of the app."; continue; }
     if (( ans < 1 || ans > ${#PICK_APP[@]} )); then echo "     There is no number $ans."; continue; fi
+    if [[ "${PICK_APP[$((ans - 1))]}" == "$PICK_FIXED" ]]; then echo "     ${PICK_NAME[$((ans - 1))]} is $PICK_FIXED_NOTE."; continue; fi
     pick_toggle "${PICK_APP[$((ans - 1))]}"
     echo
   done
 }
 
-# pick_apps add|remove <verb> "<apps to list>" "<apps marked at the start>" -> PICKED
+# pick_apps add|remove <verb> "<apps to list>" "<apps marked at the start>" [<app that is not a choice> <why>] -> PICKED
 #   verb: installed | added | removed  (the legend says: [x] = will be <verb>)
 pick_apps() {
-  PICK_MODE=$1; PICK_VERB=$2; PICK_ROWS=$3; PICKED=""
+  PICK_MODE=$1; PICK_VERB=$2; PICK_ROWS=$3; PICKED=""; PICK_FIXED=${5:-}; PICK_FIXED_NOTE=${6:-}
   local a up=Up down=Down done_text="done"
   PICK_APP=(); PICK_NAME=(); PICK_NOTE=()
   for a in $PICK_ROWS; do
     PICK_APP+=("$a"); PICK_NAME+=("$(app_name "$a")")
-    if [[ -n "${APP_DEPS[$a]:-}" ]]; then PICK_NOTE+=("needs $(app_names "${APP_DEPS[$a]}")"); else PICK_NOTE+=(""); fi
+    if [[ "$a" == "$PICK_FIXED" ]]; then PICK_NOTE+=("$PICK_FIXED_NOTE")
+    elif [[ -n "${APP_DEPS[$a]:-}" ]]; then PICK_NOTE+=("needs $(app_names "${APP_DEPS[$a]}")"); else PICK_NOTE+=(""); fi
   done
   (( ${#PICK_APP[@]} )) || { echo "     (no apps to choose)"; return 0; }
-  for a in $4; do pick_set "$a" on; done
+  for a in $4 $PICK_FIXED; do pick_set "$a" on; done
   PICK_LINES=$(( ${#PICK_APP[@]} + 1 )); PICK_CUR=0
 
   printf '     [x] = will be %s\n' "$PICK_VERB"

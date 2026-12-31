@@ -270,7 +270,7 @@ finalize_config() {
   [[ "$APPS" != __unset__ ]] || APPS=""
   detect_legacy
   installed_database
-  [[ "$LEGACY" != pending ]] || APPS="$APPS ol-integration"   # 3.x always had it; its projects need it
+  [[ "$LEGACY" != pending ]] || APPS="$APPS ol-integration"   # it takes over the projects and the roles: without it every user, admins too, is a plain member
   APPS="$APPS ${INSTALLED_APPS[*]}"
   resolve_apps
 

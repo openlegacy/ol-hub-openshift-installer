@@ -173,7 +173,12 @@ first_run_questions() {
   echo
   local pre=ol-integration
   [[ "$APPS" == __unset__ ]] || pre=$APPS
-  pick_apps add installed "$(installable_apps)" "$pre"
+  if [[ "$LEGACY" == pending ]]; then
+    echo "     OL Integration is always part of the upgrade: it takes over the projects"
+    echo "     and the users' roles of 3.x."
+    echo
+    pick_apps add installed "$(installable_apps)" "$pre" ol-integration "always part of the upgrade"
+  else pick_apps add installed "$(installable_apps)" "$pre"; fi
   APPS=$PICKED
 
   if [[ "$LEGACY" == no ]]; then

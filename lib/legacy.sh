@@ -123,6 +123,7 @@ legacy_plan() {
   else echo "             2. (no database backup: UPGRADE_BACKUP=false)"; fi
   echo "             3. Copy its files, update the database"
   echo "             4. Start the new OL-Hub at the same address, then the apps"
+  info "OL Integration is always part of the upgrade: it takes over the projects and the users' roles of 3.x"
   info "Not changed: $([[ "$KC_MODE" == external ]] && echo "your own Keycloak" || echo "Keycloak") (realm, users, sign-in), the licence, the encryption keys, the API keys"
   if [[ "$LEGACY_POSTGRES" == true ]]; then info "PostgreSQL stays as it is; only OL-Hub's tables are updated"
   else info "Your own PostgreSQL: only OL-Hub's schemas are updated; other schemas in it are not touched"; fi

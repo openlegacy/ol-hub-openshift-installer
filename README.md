@@ -224,6 +224,8 @@ about 2 to 5 minutes in our tests with small databases. Plan a window of 15 minu
 **What stays:** OL-Hub's address and its Route with your certificate, the users and their passwords, projects, API keys, the
 licence, the encryption keys, PostgreSQL, and **Keycloak: the realm is not changed at all**.
 
+- **OL Integration is always part of the upgrade.** It takes over the projects of 3.x and hands the users' roles over to the new
+  OL-Hub. Without it every user, administrators included, would be a plain member. So the installer adds it, also when `APPS` does not name it.
 - **New sign-in addresses.** Apps with their own address (OL Code, OL Terminal, DataIQ batch) must be allowed in Keycloak. The
   installer lists what is missing with the exact setting. Add it by hand, or let the installer do it after a clear
   yes: `./install.sh sync-keycloak`. It only adds; existing settings stay.
