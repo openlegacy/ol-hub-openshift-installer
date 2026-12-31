@@ -229,7 +229,6 @@ pre{margin:0;overflow-x:auto;padding:14px 16px;font-size:13.5px;line-height:1.6}
 
 <section class="step" data-step="images"><h1>Which versions?</h1><p class="lead">These are the image tags this installer uses. Keep them, unless OpenLegacy gives you another tag.</p>
 <div class="imgs" id="imgs"></div>
-<div class="why warn" id="relwarn" hidden><p>Use OL-Hub and OL Integration of the same release.</p></div>
 <div class="code"><header>These versions in install.conf<button type="button" data-copy="tags">Copy</button></header><pre id="tags"></pre></div>
 <div id="copybox"><h2 id="copytitle"></h2><p id="copytext"></p>
 <fieldset id="ways"><legend hidden>How to copy</legend><div class="cards">
@@ -374,7 +373,6 @@ function draw(){
  const comps=['hub',!up&&!db&&'postgres',!up&&!kc&&'keycloak',...real(apps)].filter(Boolean),ck=comps.join();
  if($('imgs').dataset.k!==ck){$('imgs').dataset.k=ck;$('imgs').innerHTML=comps.map(k=>`<div class="img"><label for="tag-${k}"><b>${{hub:'OL-Hub',postgres:'PostgreSQL',keycloak:'Keycloak','ol-dataiq-batch':'DataIQ batch'}[k]||APPS[k][0]}</b><small>public.ecr.aws/${IMAGES[k][1]}</small></label><div class="fld"><input type="text" id="tag-${k}" data-tag="${k}" spellcheck="false"><small></small></div></div>`).join('')}
  for(const k of comps){const e=$('tag-'+k),v=S.tags[k]||'',d=IMAGES[k][2],bad=v&&!tagok(v);if(e!==document.activeElement)e.value=v||d;e.parentNode.classList.toggle('bad',!!bad);e.parentNode.classList.toggle('chg',!!v&&v!==d&&!bad);e.nextElementSibling.textContent=bad?'A tag, or sha256: and 64 characters':v&&v!==d?'Changed. The installer brings '+d:k==='ol-spec'?'Not in the public registry yet':''}
- const rel=k=>((S.tags[k]&&tagok(S.tags[k])?S.tags[k]:IMAGES[k][2]).match(/^\d+\.\d+\.\d+/)||[])[0];$('relwarn').hidden=!comps.includes('ol-integration')||rel('hub')===rel('ol-integration');
 
  // copy into the own registry: same name, same tag
  $('ways').hidden=$('copycmds').hidden=!reg;$('copytitle').textContent=reg?'Copy the images to your registry':'No internet in the cluster?';
